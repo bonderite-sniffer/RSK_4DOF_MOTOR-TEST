@@ -61,9 +61,13 @@ static int start_zero(uint8_t mask)
 
 static int start_home(uint8_t mask, float dir, float speed, float cur, float backoff)
 {
-	if (speed <= 0.0f || speed > 10.0f || cur <= 0.0f || cur > 11.0f || backoff < 0.0f ||
-	    fabsf(dir) < 0.5f) {
+	if (speed <= 0.0f || speed > 10.0f || cur <= 0.0f || backoff < 0.0f || fabsf(dir) < 0.5f) {
 		return ST_BAD_ARG;
+	}
+	for (int i = 0; i < APP_NUM_MOTORS; i++) {
+		if (bit(mask, i) && cur > rs_lim(i)->i_max) {
+			return ST_BAD_ARG;
+		}
 	}
 	for (int i = 0; i < APP_NUM_MOTORS; i++) {
 		if (bit(mask, i) && !mc_is_idle(i)) {
@@ -199,7 +203,7 @@ void calib_step(int i)
 			rs_set_zero(i);
 			k->target = -(float)k->dir * k->backoff;
 			mc_enter_run_mode(i, RS_MODE_CSP);
-			rs_write_f32(i, RS_IDX_LIMIT_CUR, fminf(2.0f * k->cur, 11.0f), 1);
+			rs_write_f32(i, RS_IDX_LIMIT_CUR, fminf(2.0f * k->cur, rs_lim(i)->i_max), 1);
 			rs_write_f32(i, RS_IDX_LIMIT_SPD, k->speed, 1);
 			k->state = CS_HOME_BACKOFF;
 			k->ticks = 0;
@@ -218,7 +222,7 @@ void calib_step(int i)
 			rs_stop(i, 0, 1);
 			rs_set_zero(i);
 			k->state = CS_NONE;
-			mc_hold_position(i, 0.0f, k->speed, fminf(2.0f * k->cur, 11.0f));
+			mc_hold_position(i, 0.0f, k->speed, fminf(2.0f * k->cur, rs_lim(i)->i_max));
 			tm_send_event((uint8_t)i, EV_HOME_DONE, k->backoff);
 		} else if (k->ticks > MS2T(10000)) {
 			rs_stop(i, 0, 0);

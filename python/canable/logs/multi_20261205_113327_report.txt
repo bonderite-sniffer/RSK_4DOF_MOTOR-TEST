@@ -1,0 +1,37 @@
+RS05 multi-motor test  2026-12-05 11:33:42
+duration 15.0 s / limit 15 s - end: time limit 15 s reached
+CSV: D:\College\Semester_7\Semprol\4DOF\Motor_Test\rs05_hal\python\canable\logs\multi_20261205_113327.csv
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J1            1   pos-pp    off    0    1504     27ms         0     1.22    0.52     0.73    28.0    48.91    48.95      0  -
+J3            3   pos-pp    off    0    1506     31ms         0     0.98    0.53     0.61    29.0    49.02    49.05      0  -
+J4            4   pos-pp    off    0    1505     26ms         0     4.29    2.35     3.92    30.0    47.93    47.97      0  -
+
+J1: end-of-step error mean 0.01 max 0.01 deg over 2 steps
+J3: end-of-step error mean 0.00 max 0.00 deg over 2 steps
+J4: end-of-step error mean 2.23 max 4.46 deg over 2 steps
+
+VBUS (lowest of all motors): min 47.93 V over the test
+bus: error frames 0, rx errors 0, frames per ID {1: 58448, 3: 58446, 4: 58444}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J1] 11:28:24 zero OK: +203.95 -> +0.00 deg
+[J1] 11:33:00 position PP on, target +0.4 deg
+[J1] 11:33:15 stopped (pos)
+[J1] 11:33:27 position PP on, target +2.3 deg
+[J1] 11:33:42 stopped (pos)
+[J3] 11:28:21 zero OK: +317.61 -> +0.00 deg
+[J3] 11:32:40 zero OK: -2.11 -> +0.00 deg
+[J3] 11:33:00 position PP on, target -0.0 deg
+[J3] 11:33:15 stopped (pos)
+[J3] 11:33:28 position PP on, target -4.0 deg
+[J3] 11:33:42 stopped (pos)
+[J4] 11:28:18 zero OK: +258.90 -> +0.01 deg
+[J4] 11:33:00 position PP on, target +0.5 deg
+[J4] 11:33:15 stopped (pos)
+[J4] 11:33:28 position PP on, target +1.3 deg
+[J4] 11:33:42 stopped (pos)

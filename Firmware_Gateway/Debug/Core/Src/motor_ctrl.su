@@ -1,0 +1,17 @@
+../Core/Src/motor_ctrl.c:28:14:clampf	24	static
+../Core/Src/motor_ctrl.c:33:12:bit	16	static
+../Core/Src/motor_ctrl.c:39:12:within_limits	32	static
+../Core/Src/motor_ctrl.c:54:6:mc_init	16	static
+../Core/Src/motor_ctrl.c:63:6:mc_enter_run_mode	16	static
+../Core/Src/motor_ctrl.c:74:6:mc_set_mode	16	static
+../Core/Src/motor_ctrl.c:81:6:mc_hold_position	24	static
+../Core/Src/motor_ctrl.c:92:6:mc_safety_stop	24	static
+../Core/Src/motor_ctrl.c:99:5:mc_any_active	16	static
+../Core/Src/motor_ctrl.c:109:5:mc_is_idle	16	static
+../Core/Src/motor_ctrl.c:115:5:mc_cmd_pos	32	static
+../Core/Src/motor_ctrl.c:140:5:mc_cmd_vel	32	static
+../Core/Src/motor_ctrl.c:163:5:mc_cmd_mit	40	static
+../Core/Src/motor_ctrl.c:185:5:mc_disable	24	static
+../Core/Src/motor_ctrl.c:197:6:mc_estop	16	static
+../Core/Src/motor_ctrl.c:208:13:step_motor	40	static
+../Core/Src/motor_ctrl.c:285:6:mc_tick	24	static

@@ -35,6 +35,21 @@ static int bit(uint8_t mask, int i)
 	return (mask >> i) & 1u;
 }
 
+/* 1 if |vel| and cur fit the model limits of EVERY motor in mask (all-or-nothing, like before) */
+static int within_limits(uint8_t mask, float vel_abs, float cur)
+{
+	for (int i = 0; i < APP_NUM_MOTORS; i++) {
+		if (bit(mask, i)) {
+			const RsModel *lim = rs_lim(i);
+
+			if (vel_abs > lim->v_max || cur > lim->i_max) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 /* ------------------------------------------------------------ helpers */
 void mc_init(void)
 {
@@ -99,7 +114,7 @@ int mc_is_idle(int i)
 /* ------------------------------------------------------------ host commands */
 int mc_cmd_pos(uint8_t mask, float target, float vel_lim, float cur_lim)
 {
-	if (vel_lim <= 0.0f || vel_lim > RS_V_MAX || cur_lim <= 0.0f || cur_lim > 11.0f) {
+	if (vel_lim <= 0.0f || cur_lim <= 0.0f || !within_limits(mask, vel_lim, cur_lim)) {
 		return ST_BAD_ARG;
 	}
 	if (g_cfg.softlim_en) {
@@ -124,7 +139,7 @@ int mc_cmd_pos(uint8_t mask, float target, float vel_lim, float cur_lim)
 
 int mc_cmd_vel(uint8_t mask, float vel, float cur_lim, float acc)
 {
-	if (fabsf(vel) > RS_V_MAX || cur_lim <= 0.0f || cur_lim > 11.0f || acc <= 0.0f) {
+	if (cur_lim <= 0.0f || acc <= 0.0f || !within_limits(mask, fabsf(vel), cur_lim)) {
 		return ST_BAD_ARG;
 	}
 	for (int i = 0; i < APP_NUM_MOTORS; i++) {
@@ -155,11 +170,13 @@ int mc_cmd_mit(uint8_t mask, float p, float v, float kp, float kd, float t)
 			mc_enter_run_mode(i, RS_MODE_MIT);
 			mc_set_mode(i, MODE_MIT);
 		}
-		g_ctrl[i].p_des = clampf(p, -RS_P_MAX, RS_P_MAX);
-		g_ctrl[i].v_des = clampf(v, -RS_V_MAX, RS_V_MAX);
-		g_ctrl[i].kp = clampf(kp, 0.0f, RS_KP_MAX);
-		g_ctrl[i].kd = clampf(kd, 0.0f, RS_KD_MAX);
-		g_ctrl[i].t_ff = t;
+		const RsModel *lim = rs_lim(i);
+
+		g_ctrl[i].p_des = clampf(p, -lim->p_max, lim->p_max);
+		g_ctrl[i].v_des = clampf(v, -lim->v_max, lim->v_max);
+		g_ctrl[i].kp = clampf(kp, 0.0f, lim->kp_max);
+		g_ctrl[i].kd = clampf(kd, 0.0f, lim->kd_max);
+		g_ctrl[i].t_ff = clampf(t, -lim->t_max, lim->t_max);
 		g_ctrl[i].softlimited = 0;
 	}
 	return ST_OK;

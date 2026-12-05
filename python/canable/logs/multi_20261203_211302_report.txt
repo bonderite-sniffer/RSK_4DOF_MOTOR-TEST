@@ -1,0 +1,19 @@
+RS05 multi-motor test  2026-12-03 21:13:17
+duration 15.0 s / limit 15 s - end: time limit 15 s reached
+CSV: D:\College\Semester_7\Semprol\4DOF\Motor_Test\rs05_hal\python\canable\logs\multi_20261203_211302.csv
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J4            4   pos-pp    off    0    1509     65ms         1     0.73    0.21     0.69    31.0    47.97    48.00      0  -
+
+J4: end-of-step error mean 0.04 max 0.05 deg over 2 steps
+
+VBUS (lowest of all motors): min 47.97 V over the test
+bus: error frames 0, rx errors 0, frames per ID {4: 32857}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J4] 21:13:02 position PP on, target +165.7 deg
+[J4] 21:13:17 stopped (pos)

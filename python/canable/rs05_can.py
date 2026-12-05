@@ -119,12 +119,13 @@ def u2f_fb(u: int, xmin: float, xmax: float, bits: int = 16) -> float:
 @dataclass
 class Feedback:
     t: float = 0.0          # time.monotonic() of reception
-    pos: float = 0.0        # rad, relative to mechanical zero (+-4pi)
+    pos: float = 0.0        # rad, relative to mechanical zero (+-4pi, as the motor reports it)
     vel: float = 0.0        # rad/s
     torque: float = 0.0     # Nm (estimated by the motor)
     temp: float = 0.0       # degC
     state: int = 0          # 0 reset, 1 cali, 2 run
     faults: int = 0         # 6 fault bits
+    pos_cont: float = 0.0   # rad, multi-turn position unwrapped in software (not limited to +-4pi)
 
 
 @dataclass
@@ -358,6 +359,8 @@ class RS05:
         self.seen_ids: set[int] = set()
         self.on_feedback = None            # optional callback(Feedback)
         self.tx_errors = 0
+        self._uw_last: Optional[Feedback] = None   # multi-turn unwrapping state (see _unwrap)
+        self._uw_off = 0.0
         self.set_model(model)
         self._lock = threading.Lock()
         self._cv = threading.Condition(self._lock)
@@ -530,6 +533,32 @@ class RS05:
             time.sleep(0.005)
         return None
 
+    # -------------------------------------------------------------- multi-turn
+    def reset_unwrap(self):
+        """Forget the turn count (after set_zero: pos_cont restarts from the raw position)."""
+        self._uw_last = None
+        self._uw_off = 0.0
+
+    def _unwrap(self, fb: Feedback):
+        """fb.pos only spans +-4pi (720 deg). Build fb.pos_cont, an endless position:
+          * a jump of more than half the range between two frames = the value wrapped -> add +-8pi
+          * value pinned at +-4pi while turning outward (firmware that saturates instead of wrapping)
+            -> integrate the speed, so the turn count keeps going; it re-syncs when the value leaves the end."""
+        last, pm = self._uw_last, self.p_max
+        if last is not None:
+            d = fb.pos - last.pos
+            if d > pm:
+                self._uw_off -= 2 * pm
+            elif d < -pm:
+                self._uw_off += 2 * pm
+            edge = pm - 2e-3
+            if abs(fb.pos) >= edge and abs(last.pos) >= edge and fb.pos * last.pos > 0 \
+                    and fb.vel * fb.pos > 0:
+                dt = max(0.0, min(0.1, fb.t - last.t))
+                self._uw_off = last.pos_cont + fb.vel * dt - fb.pos
+        fb.pos_cont = fb.pos + self._uw_off
+        self._uw_last = fb
+
     # -------------------------------------------------------------- RX
     def _rx_loop(self):
         while not self._stop.is_set():
@@ -559,6 +588,7 @@ class RS05:
                           pos=u2f_fb(p, -self.p_max, self.p_max), vel=u2f_fb(v, -self.v_max, self.v_max),
                           torque=u2f_fb(t, -self.t_max, self.t_max), temp=tmp / 10.0,
                           state=(arb >> 22) & 0x03, faults=(arb >> 16) & 0x3F)
+            self._unwrap(fb)
             with self._lock:
                 self.s.fb = fb
                 self.s.fb_count += 1

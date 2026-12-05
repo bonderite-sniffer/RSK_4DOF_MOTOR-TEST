@@ -1,0 +1,71 @@
+RS05 multi-motor test  2026-12-03 22:08:39
+duration 15.0 s / limit 15 s - end: time limit 15 s reached
+CSV: D:\College\Semester_7\Semprol\4DOF\Motor_Test\rs05_hal\python\canable\logs\multi_20261203_220824.csv
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J4            4      mit    off    0    2998     30ms         0     1.02    0.32     0.88    36.0    47.97    47.97      0  -
+
+J4: end-of-step error mean 1.09 max 1.43 deg over 2 steps
+
+VBUS (lowest of all motors): min 47.97 V over the test
+bus: error frames 0, rx errors 0, frames per ID {4: 495735}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J4] 21:13:02 position PP on, target +165.7 deg
+[J4] 21:13:17 stopped (pos)
+[J4] 21:13:32 position PP on, target +164.9 deg
+[J4] 21:13:47 stopped (pos)
+[J4] 21:14:02 position PP on, target +164.8 deg
+[J4] 21:14:17 stopped (pos)
+[J4] 21:17:23 position PP on, target +170.7 deg
+[J4] 21:17:38 stopped (pos)
+[J4] 21:23:59 position PP on, target +163.7 deg
+[J4] 21:24:14 stopped (pos)
+[J4] 21:33:48 position PP on, target +166.5 deg
+[J4] 21:34:03 stopped (pos)
+[J4] 21:34:09 position PP on, target +166.5 deg
+[J4] 21:34:23 stopped (pos)
+[J4] 21:37:53 position PP on, target +168.7 deg
+[J4] 21:38:08 stopped (pos)
+[J4] 21:43:10 position PP on, target +168.1 deg
+[J4] 21:43:25 stopped (pos)
+[J4] 21:43:30 position PP on, target +164.8 deg
+[J4] 21:43:45 stopped (pos)
+[J4] 21:43:52 position PP on, target +162.0 deg
+[J4] 21:44:07 stopped (pos)
+[J4] 21:59:52 MIT on: kp 1.5 kd 0.02 tff 0.0
+[J4] 22:00:07 stopped (mit)
+[J4] 22:00:13 MIT on: kp 1.5 kd 0.02 tff 0.0
+[J4] 22:00:28 stopped (mit)
+[J4] 22:00:37 MIT on: kp 3.0 kd 0.02 tff 0.0
+[J4] 22:00:52 stopped (mit)
+[J4] 22:00:59 MIT on: kp 4.0 kd 0.02 tff 0.0
+[J4] 22:01:14 stopped (mit)
+[J4] 22:01:23 MIT on: kp 5.0 kd 0.02 tff 0.0
+[J4] 22:01:38 stopped (mit)
+[J4] 22:01:48 MIT on: kp 7.0 kd 0.02 tff 0.0
+[J4] 22:02:03 stopped (mit)
+[J4] 22:02:57 MIT on: kp 7.0 kd 0.02 tff 0.0
+[J4] 22:03:12 stopped (mit)
+[J4] 22:03:18 MIT on: kp 7.0 kd 0.02 tff 0.0
+[J4] 22:03:33 stopped (mit)
+[J4] 22:03:51 MIT on: kp 10.0 kd 0.02 tff 0.0
+[J4] 22:04:06 stopped (mit)
+[J4] 22:05:08 MIT on: kp 10.0 kd 0.02 tff 0.0
+[J4] 22:05:23 stopped (mit)
+[J4] 22:05:40 MIT on: kp 10.0 kd 0.02 tff 0.0
+[J4] 22:05:55 stopped (mit)
+[J4] 22:06:53 MIT on: kp 10.0 kd 0.02 tff -2.0
+[J4] 22:07:08 stopped (mit)
+[J4] 22:07:17 MIT on: kp 10.0 kd 0.02 tff -1.0
+[J4] 22:07:32 stopped (mit)
+[J4] 22:07:44 MIT on: kp 10.0 kd 0.5 tff -0.5
+[J4] 22:07:59 stopped (mit)
+[J4] 22:08:04 MIT on: kp 10.0 kd 0.5 tff -0.3
+[J4] 22:08:19 stopped (mit)
+[J4] 22:08:24 MIT on: kp 10.0 kd 0.5 tff -0.2
+[J4] 22:08:39 stopped (mit)

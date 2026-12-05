@@ -2,7 +2,7 @@
  *
  * Board : WeAct STM32H723VGT6 (HSE 25 MHz, USB-C on PA11/PA12)
  * CAN   : 2x MCP2515 (16 MHz crystal) on SPI1 / SPI2, 1 Mbit/s
- * Motors: 4x RobStride EduLite 05, 2 per bus
+ * Motors: 4x RobStride EduLite 05 or RS02 (set APP_MOTOR_MODELS), 2 per bus
  *
  *   motor index  bus   default CAN ID
  *        0       CAN1        1
@@ -24,6 +24,9 @@
 #define APP_NUM_MOTORS     4
 #define APP_MOTOR_BUS      {0, 0, 1, 1}
 #define APP_MOTOR_IDS      {1, 2, 3, 4}   /* J1..J4 = CAN ID 1..4 (unique on both buses) */
+/* model per motor index: RS_MODEL_RS05 or RS_MODEL_RS02 (robstride.h). Sets the command /
+ * feedback scaling and current limit. The host can change it at runtime (CFG_MOTOR_MODEL0). */
+#define APP_MOTOR_MODELS   {RS_MODEL_RS05, RS_MODEL_RS05, RS_MODEL_RS05, RS_MODEL_RS05}
 #define APP_HOST_ID        0xFD
 
 /* ---------------------------------------------------------------- timing */

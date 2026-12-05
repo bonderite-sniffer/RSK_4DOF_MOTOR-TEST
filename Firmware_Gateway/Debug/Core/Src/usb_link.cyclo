@@ -1,0 +1,10 @@
+../Core/Src/usb_link.c:24:17:f_count	1
+../Core/Src/usb_link.c:29:17:f_space	1
+../Core/Src/usb_link.c:34:12:f_put	3
+../Core/Src/usb_link.c:47:17:f_get	3
+../Core/Src/usb_link.c:62:6:usb_link_init	1
+../Core/Src/usb_link.c:69:6:usb_link_rx_isr	1
+../Core/Src/usb_link.c:74:10:usb_link_read	1
+../Core/Src/usb_link.c:79:5:usb_link_send_frame	3
+../Core/Src/usb_link.c:91:6:usb_link_poll	6
+../Core/Src/usb_link.c:115:10:usb_link_dropped	1

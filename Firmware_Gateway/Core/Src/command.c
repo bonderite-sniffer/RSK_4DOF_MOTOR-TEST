@@ -29,10 +29,11 @@ static int8_t set_cfg(uint8_t key, float v)
 {
 	switch (key) {
 	case CFG_TSCALE:
+		/* deprecated: the torque range is per motor now (CFG_MOTOR_MODEL0). Still accepted so
+		 * older hosts (rs05_tests.py, MATLAB) that send it at connect keep working. */
 		if (v < 1.0f || v > 200.0f) {
 			return ST_BAD_ARG;
 		}
-		rs_t_cmd_max = v;
 		return ST_OK;
 	case CFG_TELEM_DIV:
 		g_cfg.telem_div = v < 1.0f ? 1u : (uint32_t)v;
@@ -69,6 +70,14 @@ static int8_t set_cfg(uint8_t key, float v)
 				return ST_BAD_ARG;
 			}
 			g_motor[i].can_id = (uint8_t)v;
+			return ST_OK;
+		}
+		if (key >= CFG_MOTOR_MODEL0 && key < CFG_MOTOR_MODEL0 + APP_NUM_MOTORS) {
+			int i = key - CFG_MOTOR_MODEL0;
+
+			if (!mc_is_idle(i) || v < 0.0f || v > 255.0f || rs_set_model(i, (uint8_t)(v + 0.5f)) != 0) {
+				return ST_BAD_ARG;
+			}
 			return ST_OK;
 		}
 		return ST_BAD_ARG;

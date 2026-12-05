@@ -1,0 +1,30 @@
+RS05 multi-motor test  2026-12-03 16:28:45
+duration 8.7 s / limit 15 s - end: J3 tripped: controller stopped
+CSV: D:\College\Semester_7\Semprol\4DOF\Motor_Test\rs05_hal\python\canable\logs\multi_20261203_162836.csv
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J3            3   pos-pp   trip    0     874     31ms         0     0.52    0.27     0.33    35.0    49.05    49.05      0  -
+
+J3: end-of-step error mean 0.07 max 0.07 deg over 1 steps
+J3: controller stopped
+
+VBUS (lowest of all motors): min 49.05 V over the test
+bus: error frames 0, rx errors 0, frames per ID {3: 62537}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J3] 16:21:41 limit min taught at +189.3 deg
+[J3] 16:22:22 position PP on, target +189.3 deg
+[J3] 16:22:24 stopped (pos)
+[J3] 16:22:24 SAFETY STOP: test: controller stopped
+[J3] 16:23:24 position PP on, target +191.5 deg
+[J3] 16:23:44 stopped (pos)
+[J3] 16:23:44 SAFETY STOP: test: controller stopped
+[J3] 16:23:58 position PP on, target +189.5 deg
+[J3] 16:24:13 stopped (pos)
+[J3] 16:28:37 position PP on, target +251.7 deg
+[J3] 16:28:45 stopped (pos)
+[J3] 16:28:45 SAFETY STOP: test: controller stopped

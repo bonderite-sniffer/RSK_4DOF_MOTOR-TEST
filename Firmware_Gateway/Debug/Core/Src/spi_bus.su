@@ -1,0 +1,2 @@
+../Core/Src/spi_bus.c:5:6:spi_dev_init	24	static
+../Core/Src/spi_bus.c:14:5:spi_xfer	72	static

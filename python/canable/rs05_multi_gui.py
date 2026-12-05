@@ -9,6 +9,7 @@
 2. Connect -> Check IDs (each ID answers once, no strangers on the bus, addressed reads work).
    Identify wiggles one motor a few degrees so you can see which joint that ID is.
 3. Joint limits per motor: MIN / MAX here (move the joint by hand), or Free (nothing attached).
+   Free + Cont (continuous): vel / tq rows turn endlessly, no +-720 deg range (load / dyno tests).
    Shared with rs05_gui.py (rs05_gui_config.json).
 4. RUN. All enabled motors run their sequence at the same time, with every single-motor safety active.
    STOP ALL / Esc stops everything. A report + CSV is written to logs/.
@@ -33,8 +34,9 @@ from matplotlib.figure import Figure  # noqa: E402
 
 from rs05_can import MODELS, fault_str, open_bus  # noqa: E402
 from rs05_controller import SafetyTrip  # noqa: E402
-from rs05_multi import (MODES, MotorPlan, MultiRig, MultiTest, TestSettings, check_ids,  # noqa: E402
-                        identify, load_plans, save_plans)
+from rs05_controller import MIT_HARD_MARGIN_DEG, WALL_KD, WALL_KP  # noqa: E402
+from rs05_multi import (MODES, TFF_MODES, MotorPlan, MultiRig, MultiTest, TestSettings,  # noqa: E402
+                        check_ids, hard_limits, identify, load_plans, save_plans)
 
 SIM_CHANNEL = "rs05multisim"
 COLORS = ["#1565c0", "#c62828", "#2e7d32", "#6a1b9a"]
@@ -52,12 +54,24 @@ class Row:
 
     FIELDS = [  # attr, header, width, kind
         ("enabled", "On", 3, "chk"), ("name", "Name", 5, "str"), ("motor_id", "ID", 5, "int"),
-        ("mode", "Mode", 8, "mode"), ("steps", "Steps  (deg | rad/s for vel)  value[:s], ...", 30, "str"),
+        ("mode", "Mode", 8, "mode"), ("steps", "Steps  (deg | rad/s vel | Nm tq)  value[:s], ...", 30, "str"),
         ("dwell", "Dwell s", 5, "float"), ("cycles", "Cycles", 5, "int"), ("delay", "Delay s", 5, "float"),
         ("cur", "I lim A", 5, "float"), ("vmax", "Vmax", 5, "float"), ("acc", "Acc", 5, "float"),
         ("kp", "Kp", 5, "float"), ("kd", "Kd", 5, "float"), ("ramp", "Ramp", 5, "float"),
+        ("tff_mode", "τff", 5, "tff"), ("tff", "τff Nm", 5, "float"), ("tff_h", "θh °", 4, "float"),
         ("rel", "Rel", 3, "chk"), ("end", "End", 5, "end"), ("model", "Model", 5, "model"),
     ]
+
+    @staticmethod
+    def max_text(attr: str) -> str:
+        """'max' row under the headers: RS05 value / RS02 value where they differ."""
+        a, b = hard_limits("RS05"), hard_limits("RS02")
+        key = {"cur": "cur", "vmax": "vmax", "acc": "acc", "kp": "kp", "kd": "kd", "ramp": "ramp", "tff": "tff"}.get(attr)
+        if key is None:
+            return ""
+        x, y = a[key], b[key]
+        s = f"{x:g}" if x == y else f"{x:g}/{y:g}"
+        return ("±" if key == "tff" else "≤") + s
 
     def __init__(self, app, parent, r: int, plan: MotorPlan):
         self.app, self.vars = app, {}
@@ -66,9 +80,9 @@ class Row:
             if kind == "chk":
                 v = tk.BooleanVar(value=bool(val))
                 ttk.Checkbutton(parent, variable=v).grid(row=r, column=c)
-            elif kind in ("mode", "end", "model"):
+            elif kind in ("mode", "end", "model", "tff"):
                 v = tk.StringVar(value=val)
-                vals = {"mode": MODES, "end": ("hold", "stop"), "model": tuple(MODELS)}[kind]
+                vals = {"mode": MODES, "end": ("hold", "stop"), "model": tuple(MODELS), "tff": TFF_MODES}[kind]
                 ttk.Combobox(parent, textvariable=v, values=vals,
                              width=w, state="readonly").grid(row=r, column=c, padx=1)
             else:
@@ -79,7 +93,11 @@ class Row:
         self.l_lim = ttk.Label(parent, text="-", width=17)
         self.l_lim.grid(row=r, column=c, padx=3)
         self.v_free = tk.BooleanVar(value=False)
-        ttk.Checkbutton(parent, text="Free", variable=self.v_free, command=self.free_changed).grid(row=r, column=c + 1)
+        self.v_cont = tk.BooleanVar(value=False)
+        fc = ttk.Frame(parent)
+        fc.grid(row=r, column=c + 1)
+        ttk.Checkbutton(fc, text="Free", variable=self.v_free, command=self.free_changed).pack(side="left")
+        ttk.Checkbutton(fc, text="Cont", variable=self.v_cont, command=self.cont_changed).pack(side="left")
         b = ttk.Frame(parent)
         b.grid(row=r, column=c + 2, sticky="w")
         for txt, cmd in (("MIN", lambda: self.teach("min")), ("MAX", lambda: self.teach("max")),
@@ -127,6 +145,28 @@ class Row:
             self.v_free.set(False)
             return
         c.cfg.free_shaft = self.v_free.get()
+        if not c.cfg.free_shaft:
+            c.cfg.continuous = False
+            self.v_cont.set(False)
+        self.app.rig.save_configs()
+
+    def cont_changed(self):
+        """Continuous rotation: vel / tq rows ignore the position (no +-720 deg range). Needs Free."""
+        c = self.ctrl
+        if c is None:
+            self.v_cont.set(False)
+            return
+        on = self.v_cont.get()
+        if on and not c.cfg.free_shaft:
+            self.v_cont.set(False)
+            messagebox.showwarning("Continuous", "Tick Free first (nothing that can wind up or collide attached).")
+            return
+        if on and not messagebox.askyesno(
+                "Continuous rotation", f"{self.vars['name'].get()}: vel / tq will ignore the position and may turn "
+                                       "endlessly. Shaft / load guarded, cables can't wind up?"):
+            self.v_cont.set(False)
+            return
+        c.cfg.continuous = on
         self.app.rig.save_configs()
 
     def teach(self, which):
@@ -200,6 +240,7 @@ class MultiApp(tk.Tk):
         style.configure("Stop.TButton", foreground="white", background="#c62828", font=("Segoe UI", 11, "bold"))
         style.configure("Run.TButton", font=("Segoe UI", 11, "bold"))
         style.configure("Note.TLabel", foreground="#555")
+        style.configure("Max.TLabel", foreground="#b71c1c", font=("Segoe UI", 8))
         self._build()
         self.bind("<Escape>", lambda e: self.stop_all())
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -231,7 +272,9 @@ class MultiApp(tk.Tk):
         self.b_conn = ttk.Button(top, text="Connect", command=self.toggle_connect)
         self.b_conn.pack(side="left", padx=6)
         ttk.Button(top, text="Check IDs", command=self.check_ids).pack(side="left")
-        ttk.Button(top, text="STOP ALL  (Esc)", style="Stop.TButton", command=self.stop_all).pack(side="left", padx=12)
+        tk.Button(top, text="STOP ALL  (Esc)", bg="#c62828", fg="white", activebackground="#8e0000",
+                  activeforeground="white", font=("Segoe UI", 10, "bold"), relief="raised", bd=3,
+                  command=self.stop_all).pack(side="left", padx=12)
         self.l_conn = ttk.Label(top, text="disconnected", style="Note.TLabel")
         self.l_conn.pack(side="left", padx=6)
 
@@ -243,12 +286,29 @@ class MultiApp(tk.Tk):
         n = len(Row.FIELDS)
         for c, hdr in enumerate(("joint limits", "", "teach / zero / identify")):
             ttk.Label(pf, text=hdr, style="Note.TLabel").grid(row=0, column=n + c, sticky="w")
-        self.rows = [Row(self, pf, i + 1, p) for i, p in enumerate(self.plans[:4])]
+        for c, (attr, _, _, _) in enumerate(Row.FIELDS):      # max values, RS05/RS02
+            ttk.Label(pf, text=Row.max_text(attr), style="Max.TLabel").grid(row=1, column=c, sticky="w")
+        ttk.Label(pf, text="← max  (RS05/RS02)", style="Max.TLabel").grid(row=1, column=n, columnspan=3, sticky="w")
+        self.rows = [Row(self, pf, i + 2, p) for i, p in enumerate(self.plans[:4])]
+        a, b = hard_limits("RS05"), hard_limits("RS02")
         ttk.Label(pf, style="Note.TLabel", justify="left",
-                  text="Modes: pos-pp / pos-csp (deg, Vmax rad/s, Acc rad/s²), vel (rad/s, Acc rad/s², Vmax = cap), "
-                       "mit (deg, Kp Nm/rad, Kd, Ramp rad/s).  Cycles 0 = until time limit.  Rel = steps relative "
-                       "to the start position.  End: hold last step or stop (limp).").grid(
+                  text="Modes: pos-pp / pos-csp (deg, Vmax rad/s, Acc rad/s²), vel (rad/s, Acc rad/s², Vmax = cap, "
+                       "I lim caps the torque), mit (deg, Kp Nm/rad, Kd Nm·s/rad, Ramp rad/s), tq (Nm, Kd = damping, "
+                       "Vmax = overspeed cut).  Free + Cont: vel / tq turn endlessly.\n"
+                       "Cycles 0 = until time limit.  Rel = steps "
+                       "relative to the start position.  End: hold last step or stop (limp).\n"
+                       "MIT τff: off | const = τff Nm added all the time | grav = τff·cos(θ − θh), τff = torque needed "
+                       "to hold the link horizontal (sign = direction), θh = joint angle where the link is horizontal.  "
+                       "I lim / Vmax / Acc are not used in MIT.").grid(
             row=6, column=0, columnspan=n + 3, sticky="w", pady=(4, 0))
+        ttk.Label(pf, style="Max.TLabel", justify="left",
+                  text=f"Max values  RS05: peak torque {a['tff']:g} Nm, speed {a['vmax']:g} rad/s   ·   "
+                       f"RS02: peak torque {b['tff']:g} Nm, speed {b['vmax']:g} rad/s   ·   both: I {a['cur']:g} A, "
+                       f"Kp {a['kp']:g} Nm/rad, Kd {a['kd']:g} Nm·s/rad, Acc {a['acc']:g} rad/s² (plan cap), "
+                       f"MIT ramp {a['ramp']:g} rad/s (overspeed brake)   ·   MIT safety: wall Kp {WALL_KP:g} / "
+                       f"Kd {WALL_KD:g}, trip {MIT_HARD_MARGIN_DEG:g}° past a limit.  "
+                       "Out-of-range values are refused at RUN.").grid(
+            row=7, column=0, columnspan=n + 3, sticky="w")
 
         # test settings
         tf = ttk.Frame(self, padding=(6, 4))
@@ -269,6 +329,10 @@ class MultiApp(tk.Tk):
         self.pb.pack(side="left", padx=10)
         self.l_test = ttk.Label(tf, text="", style="Note.TLabel")
         self.l_test.pack(side="left")
+        # big red abort: tk.Button, because ttk buttons ignore background colours on Windows
+        tk.Button(tf, text="■  ABORT  (Esc)", bg="#d50000", fg="white", activebackground="#8e0000",
+                  activeforeground="white", font=("Segoe UI", 18, "bold"), relief="raised", bd=5,
+                  padx=28, pady=6, cursor="hand2", command=self.stop_all).pack(side="right", padx=(10, 4))
 
         # status + log | plot
         body = ttk.Panedwindow(self, orient="horizontal")
@@ -293,16 +357,19 @@ class MultiApp(tk.Tk):
         right = ttk.Frame(body)
         body.add(right, weight=1)
         self.fig = Figure(figsize=(6, 4), dpi=90)
-        self.ax_p = self.fig.add_subplot(311)
-        self.ax_i = self.fig.add_subplot(312, sharex=self.ax_p)
-        self.ax_v = self.fig.add_subplot(313, sharex=self.ax_p)
+        self.ax_p = self.fig.add_subplot(411)
+        self.ax_t = self.fig.add_subplot(412, sharex=self.ax_p)
+        self.ax_i = self.fig.add_subplot(413, sharex=self.ax_p)
+        self.ax_v = self.fig.add_subplot(414, sharex=self.ax_p)
         self.ax_p.set_ylabel("pos °")
+        self.ax_t.set_ylabel("τ Nm")
         self.ax_i.set_ylabel("iq A")
         self.ax_v.set_ylabel("VBUS V")
         self.ax_v.set_xlabel("t s")
-        self.lines_p, self.lines_i = [], []
+        self.lines_p, self.lines_i, self.lines_t = [], [], []
         for i, c in enumerate(COLORS):
             self.lines_p.append(self.ax_p.plot([], [], color=c, lw=1, label=f"J{i + 1}")[0])
+            self.lines_t.append(self.ax_t.plot([], [], color=c, lw=1)[0])
             self.lines_i.append(self.ax_i.plot([], [], color=c, lw=1)[0])
         self.line_v = self.ax_v.plot([], [], color="#333", lw=1)[0]
         self.ax_p.legend(loc="upper left", fontsize=7, ncol=4)
@@ -377,6 +444,7 @@ class MultiApp(tk.Tk):
             c = r.ctrl
             if c:
                 r.v_free.set(c.cfg.free_shaft)
+                r.v_cont.set(c.cfg.continuous)
         self.b_conn.config(text="Disconnect")
         self.l_conn.config(text=f"connected {self.v_iface.get()} {self.v_port.get()}: "
                                 + ", ".join(f"0x{i:02X}" for i in ids))
@@ -443,12 +511,21 @@ class MultiApp(tk.Tk):
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Cannot start", str(e))
             return
+        def gains(p):
+            endless = " ENDLESS" if p.raw_steps and self.rig.ctrls[p.motor_id].endless_ok else ""
+            if p.mode == "tq":
+                return f"Kd {p.kd:g}, overspeed cut {p.vmax:g} rad/s{endless}"
+            if p.mode != "mit":
+                return f"I {p.cur} A{endless}"
+            ff = {"off": "τff off", "const": f"τff {p.tff:+g} Nm",
+                  "grav": f"τff {p.tff:+g}·cos(θ−{p.tff_h:g}°) Nm"}[p.tff_mode]
+            return f"Kp {p.kp:g} Kd {p.kd:g} ramp {p.ramp:g} rad/s, {ff}"
         lines = [f"{r.plan.name} 0x{r.plan.motor_id:02X} {r.plan.mode}: [{r.plan.steps}] {r.plan.unit()}, "
-                 f"cycles {r.plan.cycles or '∞'}, delay {r.plan.delay}s, I {r.plan.cur} A" for r in test.runs]
-        itot = sum(r.plan.cur for r in test.runs if r.plan.mode != "mit")
+                 f"cycles {r.plan.cycles or '∞'}, delay {r.plan.delay}s, {gains(r.plan)}" for r in test.runs]
+        itot = sum(r.plan.cur for r in test.runs if r.plan.mode not in ("mit", "tq"))
         if not messagebox.askyesno(
                 "Run test", "\n".join(lines) + f"\n\nTime limit {st.duration:.0f} s.  Sum of current limits "
-                f"{itot:.1f} A (phase current, MIT not limited).\nAll joints clear? PSU limit set? Hand on the switch?"):
+                f"{itot:.1f} A (phase current, MIT / tq not limited).\nAll joints clear? PSU limit set? Hand on the switch?"):
             return
         self._shown_report = None
         self.test = test
@@ -484,7 +561,7 @@ class MultiApp(tk.Tk):
                 self.tree.insert("", "end", values=(name, row.vars["motor_id"].get()) + ("",) * 12 + ("not connected",))
                 continue
             cfg, fb, ms = c.cfg, c.fb, c.m.s
-            row.l_lim.config(text="FREE" if cfg.free_shaft else (
+            row.l_lim.config(text=("FREE ∞" if cfg.continuous else "FREE") if cfg.free_shaft else (
                 f"[{cfg.lim_min_deg:+.0f}, {cfg.lim_max_deg:+.0f}]°" if cfg.limits_taught else "NOT taught"))
             r = runs.get(c.m.id)
             live = fb is not None and time.monotonic() - fb.t < 0.3
@@ -492,12 +569,12 @@ class MultiApp(tk.Tk):
                 vbs.append(ms.vbus)
             sp = ""
             if r and not math.isnan(r.target):
-                sp = f"{r.target:+.2f}" if r.plan.mode == "vel" else f"{math.degrees(r.target):+.1f}"
+                sp = f"{r.target:+.2f}" if r.plan.raw_steps else f"{math.degrees(r.target):+.1f}"
             trip = c.trip_reason or (r.note if r else "")
             flt = fault_str(fb.faults) if fb and fb.faults else ""
             vals = (name, f"0x{c.m.id:02X}", f"{ms.fb_hz:.0f}" if live else "LOST", c.mode,
                     f"{r.state} s{r.step} c{r.cycle}" if r else "", sp,
-                    f"{math.degrees(fb.pos):+.1f}" if fb else "", f"{_vel_median(c):+.2f}" if fb else "",
+                    f"{math.degrees(fb.pos_cont if c.endless_ok else fb.pos):+.1f}" if fb else "", f"{_vel_median(c):+.2f}" if fb else "",
                     f"{fb.torque:+.2f}" if fb else "", f"{ms.iq:+.2f}", f"{r.stats.iq_peak:.2f}" if r else "",
                     f"{fb.temp:.1f}" if fb else "", f"{ms.vbus:.1f}", f"{r.stats.gaps}" if r else "",
                     " ".join(x for x in (flt, trip) if x))
@@ -528,18 +605,21 @@ class MultiApp(tk.Tk):
             c = row.ctrl
             if c is None or not c.hist:
                 self.lines_p[i].set_data([], [])
+                self.lines_t[i].set_data([], [])
                 self.lines_i[i].set_data([], [])
                 continue
             h = list(c.hist)[-1500:]
             ts = [x[0] + (c._t0 - self._t0) for x in h]
-            self.lines_p[i].set_data(ts, [math.degrees(x[1]) for x in h])
+            k = 7 if c.endless_ok else 1                  # multi-turn position when continuous
+            self.lines_p[i].set_data(ts, [math.degrees(x[k]) for x in h])
+            self.lines_t[i].set_data(ts, [x[5] for x in h])
             self.lines_i[i].set_data(ts, [x[6] for x in h])
             self.lines_p[i].set_label(row.vars["name"].get())
             tmin = ts[0] if tmin is None else min(tmin, ts[0])
         if self._vbus_hist:
             vt, vv = zip(*self._vbus_hist)
             self.line_v.set_data(vt, vv)
-        for ax in (self.ax_p, self.ax_i, self.ax_v):
+        for ax in (self.ax_p, self.ax_t, self.ax_i, self.ax_v):
             ax.relim()
             ax.autoscale_view()
         self.ax_p.legend(loc="upper left", fontsize=7, ncol=4)

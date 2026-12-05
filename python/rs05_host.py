@@ -33,7 +33,8 @@ EVT_ACK, EVT_TELEM, EVT_SCAN, EVT_PARAM, EVT_EVENT, EVT_PONG, EVT_HEALTH = 0x80,
 
 CAL_ZERO_HERE, CAL_HOME, CAL_SET_CAN_ID, CAL_SAVE = 1, 2, 3, 4
 CFG = dict(TSCALE=1, TELEM_DIV=2, SOFTLIM_EN=3, POS_MIN=4, POS_MAX=5, TEMP_MAX=6,
-           WD_MS=7, HOST_ID=10, SAFE_KP=11, SAFE_KD=12, MOTOR_ID0=16)
+           WD_MS=7, HOST_ID=10, SAFE_KP=11, SAFE_KD=12, MOTOR_ID0=16, MOTOR_MODEL0=20)
+MOTOR_MODELS = {"RS05": 0, "RS02": 1}   # firmware RS_MODEL_* (Firmware_Gateway robstride.h)
 
 ACK_STATUS = {0: "OK", -1: "BAD_LEN", -2: "BUSY (motor not idle)", -4: "BAD_ARG",
               -5: "CAN_ERR", -6: "UNKNOWN_CMD"}
@@ -317,6 +318,13 @@ class RS05Link:
     def set_motor_id(self, motor: int, can_id: int):
         """Tell the firmware which CAN ID motor 1..4 has (does NOT change the motor)."""
         self._request(CMD_SET_CFG, struct.pack("<Bf", CFG["MOTOR_ID0"] + motor - 1, float(can_id)))
+
+    def set_motor_model(self, motor: int, model: str):
+        """Tell the firmware which model motor 1..4 is ("RS05" / "RS02"): sets its torque /
+        speed scaling and current limit. Motor must be idle. Needs Firmware_Gateway."""
+        if model not in MOTOR_MODELS:
+            raise ValueError(f"unknown motor model {model!r} (known: {', '.join(MOTOR_MODELS)})")
+        self._request(CMD_SET_CFG, struct.pack("<Bf", CFG["MOTOR_MODEL0"] + motor - 1, float(MOTOR_MODELS[model])))
 
     def scan(self, bus_mask: int = 3) -> dict:
         out = {}

@@ -1,0 +1,47 @@
+RS05 multi-motor test  2026-12-03 19:20:05
+duration 15.0 s / limit 15 s - end: time limit 15 s reached
+CSV: D:\College\Semester_7\Semprol\4DOF\Motor_Test\rs05_hal\python\canable\logs\multi_20261203_191950.csv
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J1            1   pos-pp    off    0    1508     19ms         0     3.91    2.15     2.39    42.0    48.81    48.95      0  -
+
+J1: end-of-step error mean 0.03 max 0.04 deg over 2 steps
+
+VBUS (lowest of all motors): min 48.81 V over the test
+bus: error frames 0, rx errors 0, frames per ID {1: 198768}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J1] 18:55:23 position PP on, target +221.9 deg
+[J1] 18:55:23 target clamped to limit +260.0 deg
+[J1] 18:55:28 target clamped to limit +260.0 deg
+[J1] 18:55:33 target clamped to limit +260.0 deg
+[J1] 18:55:38 stopped (pos)
+[J1] 18:55:48 position PP on, target +221.9 deg
+[J1] 18:55:48 target clamped to limit +260.0 deg
+[J1] 18:55:53 target clamped to limit +260.0 deg
+[J1] 18:55:58 target clamped to limit +260.0 deg
+[J1] 18:56:03 stopped (pos)
+[J1] 18:56:35 position PP on, target +221.9 deg
+[J1] 18:56:50 stopped (pos)
+[J1] 18:57:03 position PP on, target +223.9 deg
+[J1] 18:57:18 stopped (pos)
+[J1] 18:57:30 position PP on, target +223.9 deg
+[J1] 18:57:45 stopped (pos)
+[J1] 18:57:50 position PP on, target +223.9 deg
+[J1] 18:58:05 stopped (pos)
+[J1] 19:07:38 position PP on, target +221.9 deg
+[J1] 19:07:53 stopped (pos)
+[J1] 19:11:56 position PP on, target +221.9 deg
+[J1] 19:12:11 stopped (pos)
+[J1] 19:15:22 position PP on, target +223.9 deg
+[J1] 19:15:37 stopped (pos)
+[J1] 19:15:56 position PP on, target +223.9 deg
+[J1] 19:16:11 stopped (pos)
+[J1] 19:16:21 position PP on, target +225.9 deg
+[J1] 19:16:35 stopped (pos)
+[J1] 19:19:50 position PP on, target +224.0 deg
+[J1] 19:20:05 stopped (pos)

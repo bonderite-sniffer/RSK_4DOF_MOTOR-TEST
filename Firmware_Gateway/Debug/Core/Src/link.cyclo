@@ -1,0 +1,4 @@
+../Core/Src/link.c:6:10:link_crc16	4
+../Core/Src/link.c:17:8:link_encode	4
+../Core/Src/link.c:36:6:link_parser_init	1
+../Core/Src/link.c:42:5:link_parser_feed	14

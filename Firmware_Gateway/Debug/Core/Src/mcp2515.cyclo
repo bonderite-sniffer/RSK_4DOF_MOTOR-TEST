@@ -1,0 +1,15 @@
+../Core/Src/mcp2515.c:48:12:rd	2
+../Core/Src/mcp2515.c:60:12:wr	1
+../Core/Src/mcp2515.c:68:12:wr1	1
+../Core/Src/mcp2515.c:73:12:bitmod	1
+../Core/Src/mcp2515.c:80:12:status	2
+../Core/Src/mcp2515.c:93:6:mcp2515_timing	1
+../Core/Src/mcp2515.c:132:6:mcp2515_encode_id	2
+../Core/Src/mcp2515.c:147:6:mcp2515_decode_id	2
+../Core/Src/mcp2515.c:160:5:mcp2515_init	9
+../Core/Src/mcp2515.c:214:5:mcp2515_int_active	1
+../Core/Src/mcp2515.c:219:5:mcp2515_tx_idle	2
+../Core/Src/mcp2515.c:229:5:mcp2515_send	9
+../Core/Src/mcp2515.c:272:5:mcp2515_recv	6
+../Core/Src/mcp2515.c:303:6:mcp2515_service_errors	7
+../Core/Src/mcp2515.c:325:6:mcp2515_read_counters	5

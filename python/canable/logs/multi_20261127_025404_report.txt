@@ -1,0 +1,68 @@
+RS05 multi-motor test  2026-11-27 02:54:39
+duration 35.0 s / limit 35 s - end: time limit 35 s reached
+CSV: D:\College\Semester_7\Semprol\4DOF\Motor_Test\rs05_hal\python\canable\logs\multi_20261127_025404.csv
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J2            2      mit   done    1    6970     55ms         2     0.15    0.07     0.09    28.0    49.20    49.23      0  -
+J4            4      mit   done    1    6965     54ms         4     1.40    0.21     1.28    32.0    47.93    47.97      0  -
+
+J2: end-of-step error mean 2.29 max 2.83 deg over 3 steps
+J4: end-of-step error mean 1.14 max 1.67 deg over 3 steps
+
+VBUS (lowest of all motors): min 47.93 V over the test
+bus: error frames 0, rx errors 0, frames per ID {2: 154713, 4: 148730}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J2] 02:39:39 zero OK: +1.98 -> +0.00 deg
+[J2] 02:39:49 limit min taught at -84.9 deg
+[J2] 02:39:49 limits set [-79.9, -30.0] deg
+[J2] 02:39:57 limit max taught at +88.1 deg
+[J2] 02:39:57 limits set [-79.9, +83.1] deg
+[J2] 02:41:57 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:42:27 stopped (mit)
+[J2] 02:42:43 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:43:13 stopped (mit)
+[J2] 02:44:04 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:44:34 stopped (mit)
+[J2] 02:44:47 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:45:17 stopped (mit)
+[J2] 02:46:11 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:46:36 stopped (mit)
+[J2] 02:47:13 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:47:38 stopped (mit)
+[J2] 02:47:53 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:48:18 stopped (mit)
+[J2] 02:48:45 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:49:15 stopped (mit)
+[J2] 02:50:14 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:50:49 stopped (mit)
+[J2] 02:54:04 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J2] 02:54:39 stopped (mit)
+[J4] 02:38:57 zero OK: -1.69 -> +0.00 deg
+[J4] 02:39:04 limit min taught at -75.1 deg
+[J4] 02:39:20 limit max taught at +75.2 deg
+[J4] 02:39:20 limits set [-70.1, +70.2] deg
+[J4] 02:41:57 position PP on, target -0.1 deg
+[J4] 02:42:27 stopped (pos)
+[J4] 02:42:43 position PP on, target -0.1 deg
+[J4] 02:43:13 stopped (pos)
+[J4] 02:44:04 MIT on: kp 1.0 kd 0.05 tff 0.0
+[J4] 02:44:34 stopped (mit)
+[J4] 02:44:47 MIT on: kp 5.0 kd 1.0 tff 0.0
+[J4] 02:45:17 stopped (mit)
+[J4] 02:46:11 MIT on: kp 5.0 kd 5.0 tff 0.0
+[J4] 02:46:36 stopped (mit)
+[J4] 02:47:13 MIT on: kp 3.0 kd 5.0 tff 0.0
+[J4] 02:47:38 stopped (mit)
+[J4] 02:47:53 MIT on: kp 5.0 kd 5.0 tff 0.0
+[J4] 02:48:18 stopped (mit)
+[J4] 02:48:45 MIT on: kp 5.0 kd 5.0 tff 0.0
+[J4] 02:49:15 stopped (mit)
+[J4] 02:50:14 MIT on: kp 5.0 kd 5.0 tff 0.0
+[J4] 02:50:49 stopped (mit)
+[J4] 02:54:04 MIT on: kp 5.0 kd 5.0 tff 0.0
+[J4] 02:54:39 stopped (mit)

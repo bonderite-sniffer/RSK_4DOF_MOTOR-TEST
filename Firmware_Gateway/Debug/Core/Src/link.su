@@ -1,0 +1,4 @@
+../Core/Src/link.c:6:10:link_crc16	32	static
+../Core/Src/link.c:17:8:link_encode	32	static
+../Core/Src/link.c:36:6:link_parser_init	16	static
+../Core/Src/link.c:42:5:link_parser_feed	24	static

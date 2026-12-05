@@ -58,6 +58,11 @@ class JointConfig:
     mit_tff_max: float = 1.0     # Nm
     mit_kp_max: float = 60.0
     mit_vel_max: float = 8.0     # rad/s, MIT overspeed brake
+    continuous: bool = False     # endless rotation: with free_shaft, velocity + torque modes ignore the
+                                 # position completely (no +-720 deg range, no limits). Load / dyno tests.
+    tq_max: float = 1.0          # Nm, torque mode: largest torque command accepted
+    tq_vel_max: float = 10.0     # rad/s, torque mode: torque is cut (and damped) above this speed
+    tq_kd: float = 0.0           # Nm.s/rad, torque mode: extra damping (0 = pure torque)
 
 
 def load_config(motor_id: int) -> JointConfig:
@@ -94,7 +99,8 @@ class SafetyTrip(RuntimeError):
 
 
 class Controller:
-    MODES = ("idle", "pos", "vel", "mit")
+    MODES = ("idle", "pos", "vel", "mit", "tq")
+    ENDLESS_MODES = ("vel", "tq")    # modes that may rotate without limit when cfg.continuous
 
     def __init__(self, motor: RS05, cfg: JointConfig):
         self.m = motor
@@ -119,10 +125,16 @@ class Controller:
         self.mit_kp = cfg.mit_kp
         self.mit_kd = cfg.mit_kd
         self.mit_tff = 0.0
+        self.mit_grav = 0.0          # Nm, gravity feed-forward at the horizontal pose: tff += grav*cos(pos - grav_h)
+        self.mit_grav_h = 0.0        # rad, joint angle where the link is horizontal
         self.mit_ramp = cfg.mit_ramp
         self.mit_wall = False
         self.mit_overspeed = False
-        # history for plots: (t, pos, setpoint_pos, vel, setpoint_vel, torque, iq)
+        # torque (MIT frame with Kp = 0: tau = tq_target - Kd*vel)
+        self.tq_target = 0.0
+        self.tq_sent = 0.0
+        self.tq_overspeed = False
+        # history for plots: (t, pos, setpoint_pos, vel, setpoint_vel, torque, iq, pos_cont, torque_setpoint)
         self.hist: deque = deque(maxlen=6000)
         self._t0 = time.monotonic()
         self._t_tick = None
@@ -149,7 +161,16 @@ class Controller:
         lo, hi = self.limits_rad()
         return min(max(x, lo), hi)
 
-    def motion_allowed(self):
+    @property
+    def endless_ok(self) -> bool:
+        """Continuous rotation is allowed (free shaft + continuous ticked)."""
+        return self.cfg.free_shaft and self.cfg.continuous
+
+    def endless(self, mode: Optional[str] = None) -> bool:
+        """True when `mode` (default: the current one) runs without any position supervision."""
+        return self.endless_ok and (mode or self.mode) in self.ENDLESS_MODES
+
+    def motion_allowed(self, mode: Optional[str] = None):
         if not (self.cfg.limits_taught or self.cfg.free_shaft):
             raise SafetyTrip("Teach the joint limits first (Setup tab), or tick 'free shaft'.")
         fb = self.fb
@@ -157,6 +178,8 @@ class Controller:
             raise SafetyTrip("No live feedback from the motor.")
         if fb.faults:
             raise SafetyTrip(f"Motor fault active: {fault_str(fb.faults)} - press Clear faults.")
+        if mode is not None and self.endless(mode):
+            return                      # continuous rotation: position does not matter
         lo, hi = self.limits_rad()
         tol = math.radians(HARD_MARGIN_DEG)
         if not (lo - tol <= fb.pos <= hi + tol):
@@ -172,9 +195,14 @@ class Controller:
             return self.mit_p_des, float("nan")
         return float("nan"), float("nan")
 
+    def torque_setpoint(self) -> float:
+        """Commanded torque in torque mode (after the overspeed cut), NaN otherwise."""
+        return self.tq_sent if self.mode == "tq" else float("nan")
+
     def _on_feedback(self, fb):
         sp, sv = self.setpoints()
-        row = (fb.t - self._t0, fb.pos, sp, fb.vel, sv, fb.torque, self.m.s.iq)
+        row = (fb.t - self._t0, fb.pos, sp, fb.vel, sv, fb.torque, self.m.s.iq, fb.pos_cont,
+               self.torque_setpoint())
         self.hist.append(row)
         if self.recorder:
             self.recorder(row, fb)
@@ -249,7 +277,7 @@ class Controller:
 
     # ------------------------------------------------------------------ velocity
     def start_vel(self):
-        self.motion_allowed()
+        self.motion_allowed("vel")
         with self.lock:
             self.stop()
             self.m.set_mode(MODE_SPEED)
@@ -259,7 +287,7 @@ class Controller:
             self.vel_target, self.vel_sent, self.vel_limited = 0.0, 0.0, False
             self.mode = "vel"
             self.trip_reason = ""
-        self.log("velocity mode on (0 rad/s)")
+        self.log("velocity mode on (0 rad/s)" + ("  CONTINUOUS - no position limits" if self.endless("vel") else ""))
 
     def set_vel(self, v: float):
         with self.lock:
@@ -273,6 +301,31 @@ class Controller:
                 self.m.write("limit_cur", self.cfg.cur_limit)
                 self.m.write("acc_rad", self.cfg.vel_acc)
 
+    # ------------------------------------------------------------------ torque
+    def start_tq(self):
+        """Torque control: MIT frame with Kp = 0, tau = tq_target - tq_kd*vel. Starts at 0 Nm."""
+        self.motion_allowed("tq")
+        with self.lock:
+            self.stop()
+            self.tq_target = self.tq_sent = 0.0
+            self.tq_overspeed = False
+            self.mit_wall = False
+            self.m.set_mode(MODE_MIT)
+            self.mode = "tq"
+            self.trip_reason = ""
+        self.log(f"torque mode on (0 Nm, cap {self.cfg.tq_max:g} Nm, cut above {self.cfg.tq_vel_max:g} rad/s)"
+                 + ("  CONTINUOUS - no position limits" if self.endless("tq") else ""))
+
+    def set_tq(self, tau: Optional[float] = None, kd: Optional[float] = None):
+        with self.lock:
+            if tau is not None:
+                if self.mode != "tq":
+                    raise SafetyTrip("Torque mode is not enabled.")
+                cap = min(self.cfg.tq_max, self.m.t_max)
+                self.tq_target = max(-cap, min(cap, tau))
+            if kd is not None:
+                self.cfg.tq_kd = max(0.0, min(self.m.kd_max, kd))
+
     # ------------------------------------------------------------------ MIT / impedance
     def start_mit(self):
         self.motion_allowed()
@@ -283,10 +336,20 @@ class Controller:
             self.m.set_mode(MODE_MIT)
             self.mode = "mit"
             self.trip_reason = ""
-        self.log(f"MIT on: kp {self.mit_kp} kd {self.mit_kd} tff {self.mit_tff}")
+        grav = (f" + {self.mit_grav:+.2f}*cos(pos - {math.degrees(self.mit_grav_h):.0f} deg)"
+                if self.mit_grav else "")
+        self.log(f"MIT on: kp {self.mit_kp} kd {self.mit_kd} tff {self.mit_tff}{grav}")
 
-    def set_mit(self, target=None, kp=None, kd=None, tff=None, ramp=None):
+    def set_mit(self, target=None, kp=None, kd=None, tff=None, ramp=None, grav=None, grav_h=None):
+        """tff = constant feed-forward Nm. grav / grav_h = gravity feed-forward grav*cos(pos - grav_h).
+        Setting tff without grav switches the gravity term off (old callers stay as they were)."""
         with self.lock:
+            if tff is not None and grav is None:
+                grav = 0.0
+            if grav is not None:
+                self.mit_grav = max(-self.cfg.mit_tff_max, min(self.cfg.mit_tff_max, grav))
+            if grav_h is not None:
+                self.mit_grav_h = grav_h
             if target is not None:
                 self.mit_target = self.clamp_to_limits(target)
             if kp is not None:
@@ -309,6 +372,7 @@ class Controller:
             old = self.m.read("mechPos")
             self.m.set_zero()
             time.sleep(0.2)
+            self.m.reset_unwrap()
             self.m.stop()
             self.m.wait_feedback(0.5)
             new = self.m.read("mechPos")
@@ -380,8 +444,9 @@ class Controller:
             raise SafetyTrip(f"over temperature {fb.temp:.1f} C")
         lo, hi = self.limits_rad()
         pos = fb.pos
-        hard = math.radians(MIT_HARD_MARGIN_DEG if self.mode == "mit" else HARD_MARGIN_DEG)
-        if pos > hi + hard or pos < lo - hard:
+        endless = self.endless()
+        hard = math.radians(MIT_HARD_MARGIN_DEG if self.mode in ("mit", "tq") else HARD_MARGIN_DEG)
+        if not endless and (pos > hi + hard or pos < lo - hard):
             raise SafetyTrip(f"joint at {math.degrees(pos):+.1f} deg, past limit "
                              f"[{math.degrees(lo):.1f}, {math.degrees(hi):.1f}]")
 
@@ -389,7 +454,7 @@ class Controller:
             v = self.vel_target
             acc = max(self.cfg.vel_acc, 0.1)
             brake = max(v * v, fb.vel * fb.vel) / (2 * acc) + math.radians(BRAKE_MARGIN_DEG)
-            limited = (v > 0 and pos + brake >= hi) or (v < 0 and pos - brake <= lo)
+            limited = not endless and ((v > 0 and pos + brake >= hi) or (v < 0 and pos - brake <= lo))
             if limited:
                 v = 0.0
                 if not self.vel_limited:
@@ -410,6 +475,9 @@ class Controller:
             else:
                 self.mit_p_des, v_des = self.mit_target, 0.0
             p, kp, kd, tff = self.mit_p_des, self.mit_kp, self.mit_kd, self.mit_tff
+            if self.mit_grav:
+                tm_cap = self.cfg.mit_tff_max
+                tff = max(-tm_cap, min(tm_cap, tff + self.mit_grav * math.cos(pos - self.mit_grav_h)))
             wall = pos > hi or pos < lo
             vel = fb.vel if abs(fb.vel) > VEL_DEADBAND else 0.0
             zone = math.radians(WALL_ZONE_DEG) + vel * vel / (2 * MIT_BRAKE_ACC)
@@ -431,6 +499,37 @@ class Controller:
             self.mit_wall = wall
             pm, tm = self.m.p_max, self.m.t_max
             self.m.mit(max(-pm, min(pm, p)), v_des, kp, kd, max(-tm, min(tm, tff)))
+
+        elif self.mode == "tq":
+            pm, tm = self.m.p_max, self.m.t_max
+            tau, kd, kp = self.tq_target, self.cfg.tq_kd, 0.0
+            p = max(-pm, min(pm, pos))            # irrelevant while kp = 0
+            vel = fb.vel if abs(fb.vel) > VEL_DEADBAND else 0.0
+            overspeed = abs(vel) > self.cfg.tq_vel_max
+            if overspeed and not self.tq_overspeed:
+                self.log(f"torque mode overspeed ({fb.vel:+.1f} rad/s): torque cut + damping")
+            self.tq_overspeed = overspeed
+            if overspeed:                          # no more push in the direction of motion, brake it
+                kd = max(kd, WALL_KD)
+                if tau * vel > 0:
+                    tau = 0.0
+            wall = False
+            if not endless:                        # same virtual wall as MIT
+                wall = pos > hi or pos < lo
+                zone = math.radians(WALL_ZONE_DEG) + vel * vel / (2 * MIT_BRAKE_ACC)
+                approaching = (vel > 0 and pos > hi - zone) or (vel < 0 and pos < lo + zone)
+                if wall:
+                    p = hi if pos > hi else lo
+                    kp, kd, tau = WALL_KP, max(kd, WALL_KD), 0.0
+                elif approaching:
+                    kd = max(kd, WALL_KD)
+                    if tau * vel > 0:
+                        tau = 0.0
+                if wall and not self.mit_wall:
+                    self.log("torque mode: virtual wall active")
+            self.mit_wall = wall
+            self.tq_sent = max(-tm, min(tm, tau))
+            self.m.mit(p, 0.0, kp, kd, self.tq_sent)
 
     def close(self):
         self.stop()

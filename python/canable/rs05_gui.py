@@ -4,9 +4,12 @@
     python rs05_gui.py              real motor (pick the COM port in the window)
     python rs05_gui.py --sim        simulated motor, to learn the GUI without hardware
 
-Tabs: 1 Setup (zero + joint limits) | 2 Position | 3 Velocity | 4 MIT / Impedance | 5 Friction
+Tabs: 1 Setup (zero + joint limits) | 2 Position | 3 Velocity | 3b Torque | 4 MIT / Impedance | 5 Friction
 STOP button / Esc key stops the motor from anywhere.
 Joint limits are taught by hand in tab 1 and enforced in every mode (see rs05_controller.py).
+Exception: 'Free shaft' + 'Continuous rotation' lets velocity and torque modes turn endlessly (no
++-720 deg range) - for load / dyno tests. The position shown is then the software multi-turn count.
+Velocity + torque tabs show the measured load torque (1 s mean, tare-able), speed droop and power.
 """
 from __future__ import annotations
 
@@ -46,6 +49,7 @@ VEL_FILTER_N = 5            # median over 5 feedback frames (25-50 ms): removes 
                             # one-encoder-count spikes of the motor's speed estimate, keeps real motion
 MIN_SPAN = {"p": 2.0, "v": 0.5, "t": 0.2}   # deg, rad/s, Nm/A: smallest y-range of each plot so a
                                             # motor at rest does not get zoomed into its LSB noise
+LOAD_WINDOW_S = 1.0         # load readout: torque / speed averaged over this window
 
 
 def median_filter(xs, n=VEL_FILTER_N):
@@ -107,6 +111,7 @@ class App(tk.Tk):
         self._last_lim = None
         self._plot_tick = 0
         self._events_shown = 0
+        self.tq_tare = 0.0          # Nm, subtracted from the mean torque -> load torque
 
         style = ttk.Style(self)
         style.configure("Big.TLabel", font=("Segoe UI", 15, "bold"))
@@ -128,6 +133,7 @@ class App(tk.Tk):
         self._build_setup_tab()
         self._build_pos_tab()
         self._build_vel_tab()
+        self._build_tq_tab()
         self._build_mit_tab()
         self._build_friction_tab()
         self._build_tune_tab()
@@ -259,8 +265,13 @@ class App(tk.Tk):
         ttk.Button(steps, text="Apply typed limits", command=self.apply_limits).grid(row=11, column=0, pady=4,
                                                                                     sticky="w")
         self.v_free = tk.BooleanVar(value=False)
-        ttk.Checkbutton(steps, text="Free shaft (nothing attached, no limits)", variable=self.v_free,
-                        command=self.toggle_free).grid(row=11, column=1, columnspan=3, sticky="w")
+        self.v_cont = tk.BooleanVar(value=False)
+        fr = ttk.Frame(steps)
+        fr.grid(row=11, column=1, columnspan=3, sticky="w")
+        ttk.Checkbutton(fr, text="Free shaft (nothing attached, no limits)", variable=self.v_free,
+                        command=self.toggle_free).pack(anchor="w")
+        ttk.Checkbutton(fr, text="Continuous rotation (vel / torque: no ±720° range)", variable=self.v_cont,
+                        command=self.toggle_cont).pack(anchor="w")
 
         ttk.Label(steps, text="C. Common settings", style="Hdr.TLabel").grid(row=12, column=0, sticky="w",
                                                                          pady=(10, 0))
@@ -285,8 +296,13 @@ class App(tk.Tk):
                  "  (or 'free shaft' is ticked).\n"
                  "• Position / velocity: target clamped, speed cut\n"
                  "  before the limit, STOP if >5° past it.\n"
-                 "• MIT: damped virtual wall at the limit,\n"
-                 "  STOP if >12° past it.")
+                 "• MIT / torque: damped virtual wall at the limit,\n"
+                 "  STOP if >12° past it.\n"
+                 "• Continuous rotation (needs free shaft): velocity\n"
+                 "  and torque modes ignore the position entirely -\n"
+                 "  endless turning for load tests. Position / MIT\n"
+                 "  still stay inside ±700° (motor's own range);\n"
+                 "  re-zero before using them after many turns.")
         side = ttk.Frame(f)
         side.pack(side="left", anchor="n", padx=12)
         idf = ttk.LabelFrame(side, text=" D. Motor CAN ID ", padding=6)
@@ -359,17 +375,24 @@ class App(tk.Tk):
         p = ttk.Frame(f)
         p.pack(side="left", anchor="n")
         self.v_vacc = self._entry(p, "accel", 5.0, 0, unit="rad/s²")
-        self.v_vmax = self._entry(p, "slider range ±", 10.0, 1, unit="rad/s")
+        self.v_vmax = self._entry(p, "slider range ±", 10.0, 1, unit="rad/s (max 50)")
         self.v_vjog = self._entry(p, "hold-jog speed", 1.0, 2, unit="rad/s")
-        ttk.Button(p, text="Apply params", command=self.apply_vel_params).grid(row=3, column=0, pady=4, sticky="w")
-        ttk.Button(p, text="ENABLE (0 rad/s)", command=self.vel_enable).grid(row=4, column=0, pady=(10, 2),
+        self.v_vcur = self._entry(p, "current limit", 2.0, 3, unit="A (caps the torque, max 11)")
+        ttk.Button(p, text="Apply params", command=self.apply_vel_params).grid(row=4, column=0, pady=4, sticky="w")
+        ttk.Button(p, text="ENABLE (0 rad/s)", command=self.vel_enable).grid(row=5, column=0, pady=(10, 2),
                                                                            sticky="we")
-        ttk.Button(p, text="Disable", command=self.stop_motor).grid(row=4, column=1, pady=(10, 2), sticky="we")
+        ttk.Button(p, text="Disable", command=self.stop_motor).grid(row=5, column=1, pady=(10, 2), sticky="we")
+        ttk.Label(p, style="Note.TLabel", justify="left", wraplength=300,
+                  text="Constant speed under varying load: the speed loop holds ω and the torque "
+                       "rises with the load until the current limit, then the speed drops. "
+                       "Tick 'Continuous rotation' (tab 1) to run endlessly.").grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         t = ttk.Frame(f)
         t.pack(side="left", fill="both", expand=True, padx=20)
-        ttk.Label(t, text="Speed (rad/s) - released = sent. Speed is cut to 0 automatically before a limit.",
-                  style="Hdr.TLabel").pack(anchor="w")
+        self.l_vhdr = ttk.Label(t, text="Speed (rad/s) - released = sent. Speed is cut to 0 automatically "
+                                        "before a limit.", style="Hdr.TLabel")
+        self.l_vhdr.pack(anchor="w")
         self.s_vel = tk.Scale(t, from_=-10, to=10, orient="horizontal", resolution=0.05, length=600)
         self.s_vel.pack(fill="x")
         self.s_vel.bind("<ButtonRelease-1>", lambda e: self.vel_set(self.s_vel.get()))
@@ -388,6 +411,60 @@ class App(tk.Tk):
             b.bind("<ButtonRelease-1>", lambda e: self.vel_set(0.0))
         self.l_vinfo = ttk.Label(t, text="", style="Big.TLabel")
         self.l_vinfo.pack(anchor="w", pady=6)
+        self.l_vload = self._load_panel(t)
+
+    def _load_panel(self, parent):
+        """Load-torque readout + tare button (same numbers in the velocity and torque tabs)."""
+        lf = ttk.LabelFrame(parent, text=f" Load (mean over {LOAD_WINDOW_S:g} s) ", padding=6)
+        lf.pack(anchor="w", fill="x", pady=(4, 0))
+        lab = ttk.Label(lf, text="-", font=("Consolas", 11), justify="left")
+        lab.pack(side="left", anchor="w")
+        b = ttk.Frame(lf)
+        b.pack(side="right", anchor="n")
+        ttk.Button(b, text="Tare τ (no load now)", command=self.tare_torque).pack(fill="x")
+        ttk.Button(b, text="Clear tare", command=lambda: self.tare_torque(clear=True)).pack(fill="x", pady=2)
+        return lab
+
+    # ------------------------------------------------------------------ 3b torque
+    def _build_tq_tab(self):
+        f = self._tab(" 3b  Torque ")
+        p = ttk.Frame(f)
+        p.pack(side="left", anchor="n")
+        ttk.Label(p, text="τ = τcmd − Kd·ω   (MIT frame, Kp = 0)", style="Hdr.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        self.v_tqmax = self._entry(p, "torque cap ±", 1.0, 1, unit="Nm (slider range)")
+        self.v_tqvmax = self._entry(p, "overspeed cut", 10.0, 2, unit="rad/s (τ → 0 + damping)")
+        self.v_tqkd = self._entry(p, "Kd damping", 0.0, 3, unit="Nm·s/rad (0 = pure torque)")
+        ttk.Button(p, text="Apply params", command=self.apply_tq_params).grid(row=4, column=0, pady=4, sticky="w")
+        ttk.Button(p, text="ENABLE (0 Nm)", command=self.tq_enable).grid(row=5, column=0, pady=(10, 2), sticky="we")
+        ttk.Button(p, text="Disable", command=self.stop_motor).grid(row=5, column=1, pady=(10, 2), sticky="we")
+        ttk.Label(p, style="Note.TLabel", justify="left", wraplength=300,
+                  text="A free shaft accelerates under any torque until the overspeed cut - keep the "
+                       "cap small, or brake it with a load / Kd. With limits taught the MIT virtual wall "
+                       "is active. 'Continuous rotation' (tab 1) removes all position checks.").grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+        t = ttk.Frame(f)
+        t.pack(side="left", fill="both", expand=True, padx=20)
+        ttk.Label(t, text="Torque command (Nm) - released = sent", style="Hdr.TLabel").pack(anchor="w")
+        self.s_tq = tk.Scale(t, from_=-1, to=1, orient="horizontal", resolution=0.01, length=600)
+        self.s_tq.pack(fill="x")
+        self.s_tq.bind("<ButtonRelease-1>", lambda e: self.tq_set(self.s_tq.get()))
+        row = ttk.Frame(t)
+        row.pack(anchor="w", pady=4)
+        for v in (-0.5, -0.2, -0.1, -0.05, 0, 0.05, 0.1, 0.2, 0.5):
+            ttk.Button(row, text=f"{v:+g}" if v else "0", width=5,
+                       command=lambda v=v: self.tq_set(v, move_slider=True)).pack(side="left", padx=1)
+        row2 = ttk.Frame(t)
+        row2.pack(anchor="w", pady=4)
+        ttk.Label(row2, text="exact τ").pack(side="left")
+        self.v_tqexact = tk.StringVar(value="0")
+        ttk.Entry(row2, textvariable=self.v_tqexact, width=8).pack(side="left", padx=4)
+        ttk.Button(row2, text="Send", command=lambda: self.tq_set(fnum(self.v_tqexact), move_slider=True)).pack(
+            side="left")
+        self.l_tqinfo = ttk.Label(t, text="", style="Big.TLabel")
+        self.l_tqinfo.pack(anchor="w", pady=6)
+        self.l_tqload = self._load_panel(t)
 
     # ------------------------------------------------------------------ 4 MIT
     def _build_mit_tab(self):
@@ -563,6 +640,7 @@ class App(tk.Tk):
         self.ax_v.legend(loc="upper left", fontsize=7)
         self.ln_t, = self.ax_t.plot([], [], lw=1.2, label="torque Nm")
         self.ln_i, = self.ax_t.plot([], [], lw=1.0, label="iq A")
+        self.ln_ts, = self.ax_t.plot([], [], "--", lw=1.0, label="torque cmd Nm")
         self.ax_t.set_ylabel("Nm / A")
         self.ax_t.set_xlabel("time [s]")
         self.ax_t.legend(loc="upper left", fontsize=7)
@@ -884,8 +962,14 @@ class App(tk.Tk):
         self.v_lmin.set(f"{c.lim_min_deg:.1f}")
         self.v_lmax.set(f"{c.lim_max_deg:.1f}")
         self.v_free.set(c.free_shaft)
+        self.v_cont.set(c.continuous)
         self.v_model.set(c.model)
         self.v_cur.set(c.cur_limit)
+        self.v_vcur.set(c.cur_limit)
+        self.v_tqmax.set(c.tq_max)
+        self.v_tqvmax.set(c.tq_vel_max)
+        self.v_tqkd.set(c.tq_kd)
+        self.s_tq.config(from_=-c.tq_max, to=c.tq_max)
         self.v_tmax.set(c.temp_max)
         self.v_pvmax.set(c.pos_vmax)
         self.v_pacc.set(c.pos_acc)
@@ -951,6 +1035,27 @@ class App(tk.Tk):
                 return
             self.c.cfg.free_shaft = self.v_free.get()
             self.c.log(f"free shaft {'ON' if self.c.cfg.free_shaft else 'off'}")
+            if not self.c.cfg.free_shaft and self.c.cfg.continuous:
+                self.c.cfg.continuous = False
+                self.v_cont.set(False)
+                self.c.log("continuous rotation off (needs free shaft)")
+            self.save_cfg()
+        self.call(go)
+
+    def toggle_cont(self):
+        def go():
+            on = self.v_cont.get()
+            if on and not self.c.cfg.free_shaft:
+                self.v_cont.set(False)
+                raise SafetyTrip("Continuous rotation needs 'Free shaft' first (nothing that can wind up "
+                                 "or collide may be attached).")
+            if on and not messagebox.askyesno(
+                    "Continuous rotation", "Velocity and torque modes will ignore the position completely and "
+                    "may turn endlessly.\nShaft / coupling / load guarded? Cables can't wind up?"):
+                self.v_cont.set(False)
+                return
+            self.c.cfg.continuous = on
+            self.c.log(f"continuous rotation {'ON' if on else 'off'}")
             self.save_cfg()
         self.call(go)
 
@@ -968,6 +1073,7 @@ class App(tk.Tk):
     def apply_common(self):
         def go():
             self.c.cfg.cur_limit = max(0.1, min(11.0, fnum(self.v_cur, 2.0)))
+            self.v_vcur.set(self.c.cfg.cur_limit)
             self.c.cfg.temp_max = max(30.0, min(90.0, fnum(self.v_tmax, 70)))
             self.c.update_pos_params()
             self.c.update_vel_params()
@@ -1012,7 +1118,9 @@ class App(tk.Tk):
     def apply_vel_params(self):
         def go():
             self.c.cfg.vel_acc = max(0.1, min(200.0, fnum(self.v_vacc, 5.0)))
-            self.c.cfg.vel_max = max(0.1, min(50.0, fnum(self.v_vmax, 10.0)))
+            self.c.cfg.vel_max = max(0.1, min(self.m.v_max, fnum(self.v_vmax, 10.0)))
+            self.c.cfg.cur_limit = max(0.1, min(11.0, fnum(self.v_vcur, 2.0)))
+            self.v_cur.set(self.c.cfg.cur_limit)
             self.s_vel.config(from_=-self.c.cfg.vel_max, to=self.c.cfg.vel_max)
             self.c.update_vel_params()
             self.save_cfg()
@@ -1031,6 +1139,86 @@ class App(tk.Tk):
             if move_slider:
                 self.s_vel.set(v)
         self.call(go)
+
+    # ================================================================== torque actions
+    def apply_tq_params(self):
+        def go():
+            cfg = self.c.cfg
+            cfg.tq_max = max(0.01, min(self.m.t_max, abs(fnum(self.v_tqmax, 1.0))))
+            cfg.tq_vel_max = max(0.5, min(self.m.v_max, abs(fnum(self.v_tqvmax, 10.0))))
+            self.c.set_tq(kd=abs(fnum(self.v_tqkd, 0.0)))
+            self.v_tqmax.set(f"{cfg.tq_max:g}")
+            self.v_tqvmax.set(f"{cfg.tq_vel_max:g}")
+            self.v_tqkd.set(f"{cfg.tq_kd:g}")
+            self.s_tq.config(from_=-cfg.tq_max, to=cfg.tq_max)
+            if self.c.mode == "tq":         # a lowered cap applies to the running command at once
+                self.c.set_tq(self.c.tq_target)
+            self.save_cfg()
+        self.call(go)
+
+    def tq_enable(self):
+        self.apply_tq_params()
+        self.call(self.c.start_tq if self.c else lambda: None)
+        self.s_tq.set(0)
+
+    def tq_set(self, tau, move_slider=False):
+        def go():
+            if self.c.mode != "tq":
+                raise SafetyTrip("Press ENABLE first.")
+            self.c.set_tq(tau)
+            if move_slider:
+                self.s_tq.set(self.c.tq_target)
+        self.call(go)
+
+    # ================================================================== load readout
+    def _load_stats(self):
+        """Means over the last LOAD_WINDOW_S of feedback: (tau, tau_sd, vel, iq, n) or None."""
+        hist = list(self.c.hist)[-2000:]        # copy: the feedback thread appends meanwhile
+        if not hist:
+            return None
+        t_end, rows = hist[-1][0], []
+        for r in reversed(hist):
+            if r[0] < t_end - LOAD_WINDOW_S:
+                break
+            rows.append(r)
+        n = len(rows)
+        if n < 3:
+            return None
+        tq = sum(r[5] for r in rows) / n
+        sd = math.sqrt(sum((r[5] - tq) ** 2 for r in rows) / n)
+        vel = sum(r[3] for r in rows) / n
+        iqs = [r[6] for r in rows if r[6] == r[6]]
+        return tq, sd, vel, (sum(iqs) / len(iqs) if iqs else float("nan")), n
+
+    def tare_torque(self, clear=False):
+        def go():
+            if clear:
+                self.tq_tare = 0.0
+                self.c.log("torque tare cleared")
+                return
+            st = self._load_stats()
+            if st is None:
+                raise SafetyTrip("Not enough feedback yet.")
+            self.tq_tare = st[0]
+            self.c.log(f"torque tare {self.tq_tare:+.4f} Nm (at {st[2]:+.2f} rad/s) - load τ is relative to this")
+        self.call(go)
+
+    def _load_text(self, cmd_vel=None):
+        st = self._load_stats()
+        if st is None:
+            return "-"
+        tq, sd, vel, iq, n = st
+        load = tq - self.tq_tare
+        lines = [f"τ meas   {tq:+7.4f} Nm  (sd {sd:.4f}, n {n})",
+                 f"τ load   {load:+7.4f} Nm  (tare {self.tq_tare:+.4f})",
+                 f"ω        {vel:+7.3f} rad/s  {vel * RPM:+7.1f} rpm",
+                 f"P = τ·ω  {tq * vel:+7.3f} W     iq {iq:+.3f} A"
+                 + (f"   Kt≈{tq / iq:.3f} Nm/A" if iq == iq and abs(iq) > 0.2 else "")]
+        if cmd_vel is not None:
+            droop = cmd_vel - vel
+            pct = f"  ({100 * droop / cmd_vel:+.1f} %)" if abs(cmd_vel) > 0.05 else ""
+            lines.append(f"droop    {droop:+7.3f} rad/s{pct}")
+        return "\n".join(lines)
 
     # ================================================================== MIT actions
     def mit_preset(self, kp, kd):
@@ -1273,13 +1461,15 @@ class App(tk.Tk):
             self.rec_file = open(path, "w", newline="")
             w = csv.writer(self.rec_file)
             w.writerow(["t_s", "mode", "pos_deg", "pos_sp_deg", "vel_rad_s", "vel_sp_rad_s", "torque_Nm",
-                        "iq_A", "vbus_V", "temp_C", "faults"])
+                        "iq_A", "vbus_V", "temp_C", "faults", "pos_multiturn_deg", "torque_sp_Nm",
+                        "torque_load_Nm"])
             c = self.c
 
             def rec(row, fb):
                 w.writerow([f"{row[0]:.4f}", c.mode, f"{math.degrees(row[1]):.3f}", f"{math.degrees(row[2]):.3f}",
                             f"{row[3]:.4f}", f"{row[4]:.4f}", f"{row[5]:.4f}", f"{row[6]:.4f}",
-                            f"{c.m.s.vbus:.2f}", f"{fb.temp:.1f}", fb.faults])
+                            f"{c.m.s.vbus:.2f}", f"{fb.temp:.1f}", fb.faults, f"{math.degrees(row[7]):.3f}",
+                            f"{row[8]:.4f}", f"{row[5] - self.tq_tare:.4f}"])
             c.recorder = rec
             c.log(f"recording {path.name}")
         else:
@@ -1306,7 +1496,11 @@ class App(tk.Tk):
             return
         fb, s = c.fb, c.m.s
         age = time.monotonic() - fb.t
-        self.ro["pos"].config(text=f"{math.degrees(fb.pos):+8.2f} °")
+        if c.endless_ok:                           # multi-turn count, not limited to +-720 deg
+            self.ro["pos"].config(text=f"{math.degrees(fb.pos_cont):+9.1f} ° "
+                                       f"({fb.pos_cont / (2 * math.pi):+.2f} rev)")
+        else:
+            self.ro["pos"].config(text=f"{math.degrees(fb.pos):+8.2f} °")
         last = sorted([r[3] for r in list(c.hist)[-VEL_FILTER_N:]] or [fb.vel])
         vel = last[len(last) // 2]                 # median of the last frames (see VEL_FILTER_N)
         self.ro["vel"].config(text=f"{vel:+7.3f} rad/s")
@@ -1318,14 +1512,17 @@ class App(tk.Tk):
         self.ro["state"].config(text=STATE_NAMES.get(fb.state, "?"))
         self.ro["flt"].config(text=fault_str(fb.faults), foreground="#b00020" if fb.faults else "")
         self.ro["hz"].config(text=f"{s.fb_hz:5.0f} Hz" + ("  (STALE)" if age > 0.3 else ""))
-        colors = {"idle": "#555", "pos": "#1565c0", "vel": "#2e7d32", "mit": "#6a1b9a"}
-        self.l_mode.config(text=f"MODE: {c.mode.upper()}", foreground=colors.get(c.mode, "#000"))
+        colors = {"idle": "#555", "pos": "#1565c0", "vel": "#2e7d32", "mit": "#6a1b9a", "tq": "#e65100"}
+        self.l_mode.config(text=f"MODE: {c.mode.upper()}" + ("  ∞" if c.endless() else ""),
+                           foreground=colors.get(c.mode, "#000"))
         self.l_trip.config(text=c.trip_reason)
 
         lo, hi = c.limits_rad()
         lo_d, hi_d = math.degrees(lo), math.degrees(hi)
         cfg = c.cfg
-        if cfg.free_shaft:
+        if cfg.free_shaft and cfg.continuous:
+            self.l_limits.config(text="FREE SHAFT + CONTINUOUS - vel/torque endless", style="Warn.TLabel")
+        elif cfg.free_shaft:
             self.l_limits.config(text="FREE SHAFT - limits off", style="Warn.TLabel")
         elif cfg.limits_taught:
             self.l_limits.config(text=f"limits [{lo_d:+.1f}°, {hi_d:+.1f}°]", style="TLabel")
@@ -1337,7 +1534,7 @@ class App(tk.Tk):
             self.s_mtarget.config(from_=lo_d, to=hi_d)
             self.ln_lo.set_ydata([lo_d])
             self.ln_hi.set_ydata([hi_d])
-        self._draw_range(fb.pos, lo, hi)
+        self._draw_range(fb.pos_cont if c.endless_ok else fb.pos, lo, hi)
 
         # STM gateway: which CAN channel the motor answers on + link problems
         if hasattr(self.bus, "channel_of"):
@@ -1362,11 +1559,25 @@ class App(tk.Tk):
                                      f"iq {s.iq:+.2f} A")
         else:
             self.l_pinfo.config(text="(disabled)")
+        self.l_vhdr.config(text="Speed (rad/s) - released = sent. " + (
+            "CONTINUOUS: no position limits, turns endlessly." if c.endless_ok
+            else "Speed is cut to 0 automatically before a limit."))
         if c.mode == "vel":
-            self.l_vinfo.config(text=f"cmd {c.vel_target:+.2f}  sent {c.vel_sent or 0:+.2f}  meas {fb.vel:+.2f} rad/s"
+            self.l_vinfo.config(text=f"cmd {c.vel_target:+.2f}  sent {c.vel_sent or 0:+.2f}  meas {vel:+.2f} rad/s"
                                      + ("   LIMIT GUARD" if c.vel_limited else ""))
         else:
             self.l_vinfo.config(text="(disabled)")
+        if c.mode == "tq":
+            self.l_tqinfo.config(text=f"cmd {c.tq_target:+.3f}  sent {c.tq_sent:+.3f}  meas {fb.torque:+.3f} Nm"
+                                      + ("   OVERSPEED CUT" if c.tq_overspeed else "")
+                                      + ("   VIRTUAL WALL" if c.mit_wall else ""))
+        else:
+            self.l_tqinfo.config(text="(disabled)")
+        tab = self.nb.index(self.nb.select())
+        if c.mode in ("vel", "tq") or tab in (2, 3):     # velocity / torque tab visible
+            txt = self._load_text(c.vel_sent if c.mode == "vel" else None)
+            self.l_vload.config(text=txt)
+            self.l_tqload.config(text=txt)
         if c.mode == "mit":
             tau = c.mit_kp * (c.mit_p_des - fb.pos) + c.mit_kd * (0 - fb.vel) + c.mit_tff
             k_deg = c.mit_kp * math.pi / 180
@@ -1458,7 +1669,11 @@ class App(tk.Tk):
         hist, vf = hist[::step], vf[::step]
         t = [r[0] - t_end for r in hist]
         cols = list(zip(*hist))
-        pos, psp = [math.degrees(x) for x in cols[1]], [math.degrees(x) for x in cols[2]]
+        endless = self.c.endless_ok
+        pos = [math.degrees(x) for x in cols[7 if endless else 1]]      # multi-turn when continuous
+        psp = [math.degrees(x) for x in cols[2]]
+        self.ln_lo.set_visible(not self.c.cfg.free_shaft)
+        self.ln_hi.set_visible(not self.c.cfg.free_shaft)
         self.ln_p.set_data(t, pos)
         self.ln_ps.set_data(t, psp)
         self.ln_vraw.set_data(t, cols[3])
@@ -1466,9 +1681,10 @@ class App(tk.Tk):
         self.ln_vs.set_data(t, cols[4])
         self.ln_t.set_data(t, cols[5])
         self.ln_i.set_data(t, cols[6])
+        self.ln_ts.set_data(t, cols[8])
         autoscale_min_span(self.ax_p, pos + psp, MIN_SPAN["p"])
         autoscale_min_span(self.ax_v, list(cols[3]) + list(cols[4]), MIN_SPAN["v"])
-        autoscale_min_span(self.ax_t, list(cols[5]) + list(cols[6]), MIN_SPAN["t"])
+        autoscale_min_span(self.ax_t, list(cols[5]) + list(cols[6]) + list(cols[8]), MIN_SPAN["t"])
         self.ax_t.set_xlim(-PLOT_WINDOW_S, 0)
         self.canvas.draw_idle()
 

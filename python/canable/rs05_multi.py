@@ -9,8 +9,10 @@ Purpose
     CAN feedback gaps are recorded per motor
 
 Each motor has a plan (MotorPlan):
-  mode      pos-pp | pos-csp | vel | mit
-  steps     "value[:seconds], ..."   deg for pos / mit, rad/s for vel      e.g. "0:2, 45:3, -45:3"
+  mode      pos-pp | pos-csp | vel | mit | tq
+  steps     "value[:seconds], ..."   deg for pos / mit, rad/s for vel, Nm for tq   e.g. "0:2, 45:3, -45:3"
+            tq = torque control (MIT frame, Kp 0): Kd = damping, Vmax = overspeed cut
+            vel / tq turn endlessly (no +-720 deg range) when the joint is Free + Cont (continuous)
   dwell     seconds for steps without ":seconds"
   cycles    repeat the step list N times (0 = until the test time limit)
   delay     start delay, s (stagger motors, or 0 for all at once = max current)
@@ -40,15 +42,25 @@ from typing import Optional
 
 import can
 
-from rs05_can import KP_MAX, RS05, T_GET_ID, BusHub, fault_str, open_bus
-from rs05_controller import Controller, SafetyTrip, load_config, save_config
+from rs05_can import I_MAX, KP_MAX, MODELS, RS05, T_GET_ID, BusHub, fault_str, open_bus
+from rs05_controller import Controller, JointConfig, SafetyTrip, load_config, save_config
 
 HERE = Path(__file__).resolve().parent
 PLAN_PATH = HERE / "rs05_multi_plan.json"
 LOG_DIR = HERE / "logs"
-MODES = ("pos-pp", "pos-csp", "vel", "mit")
+MODES = ("pos-pp", "pos-csp", "vel", "mit", "tq")
+CTRL_MODE = {"pos-pp": "pos", "pos-csp": "pos", "vel": "vel", "mit": "mit", "tq": "tq"}
+TFF_MODES = ("off", "const", "grav")
 TICK_HZ = 50.0
 GAP_WARN_S = 0.05            # feedback gap counted as a dropout
+ACC_MAX = 100.0              # rad/s^2, plan sanity cap (pos / vel)
+
+
+def hard_limits(model: str) -> dict:
+    """Largest value each plan field may take for this motor model (protocol / motor ranges)."""
+    m = MODELS.get(model, MODELS["RS05"])
+    return {"cur": I_MAX, "vmax": m["v_max"], "acc": ACC_MAX, "kp": m["kp_max"], "kd": m["kd_max"],
+            "ramp": JointConfig.mit_vel_max, "tff": m["t_max"]}
 
 
 # ====================================================================== plan
@@ -68,9 +80,48 @@ class MotorPlan:
     kp: float = 10.0
     kd: float = 0.5
     ramp: float = 2.0
+    tff_mode: str = "off"        # MIT feed-forward: "off" | "const" (tff Nm always) | "grav" (tff*cos(pos - tff_h))
+    tff: float = 0.0             # Nm: constant torque, or gravity torque at the horizontal pose (sign = direction)
+    tff_h: float = 0.0           # deg: joint angle where the link is horizontal (grav only, absolute)
     rel: bool = False
     end: str = "hold"
     model: str = "RS05"          # "RS05" or "RS02" (MIT / feedback scaling)
+
+    def check_limits(self):
+        """Refuse values outside what the motor / protocol can do instead of clamping them silently."""
+        lim = hard_limits(self.model)
+        bad = []
+        if not 0.1 <= self.cur <= lim["cur"]:
+            bad.append(f"I lim {self.cur} A (0.1 .. {lim['cur']:g})")
+        if self.mode == "tq":
+            if not 0.5 <= self.vmax <= lim["vmax"]:
+                bad.append(f"Vmax (overspeed cut) {self.vmax} rad/s (0.5 .. {lim['vmax']:g})")
+            if not 0 <= self.kd <= lim["kd"]:
+                bad.append(f"Kd {self.kd} (0 .. {lim['kd']:g})")
+            try:
+                big = max(abs(v) for v, _ in self.parse_steps())
+                if big > lim["tff"]:
+                    bad.append(f"torque step {big:g} Nm (+-{lim['tff']:g})")
+            except ValueError:
+                pass                     # reported by parse_steps() at test start
+        elif self.mode != "mit":
+            if not 0.05 <= self.vmax <= lim["vmax"]:
+                bad.append(f"Vmax {self.vmax} rad/s (0.05 .. {lim['vmax']:g})")
+            if not 0.1 <= self.acc <= lim["acc"]:
+                bad.append(f"Acc {self.acc} rad/s^2 (0.1 .. {lim['acc']:g})")
+        else:
+            if not 0 <= self.kp <= lim["kp"]:
+                bad.append(f"Kp {self.kp} (0 .. {lim['kp']:g})")
+            if not 0 <= self.kd <= lim["kd"]:
+                bad.append(f"Kd {self.kd} (0 .. {lim['kd']:g})")
+            if not 0.05 <= self.ramp <= lim["ramp"]:
+                bad.append(f"Ramp {self.ramp} rad/s (0.05 .. {lim['ramp']:g}, MIT overspeed brake)")
+            if self.tff_mode not in TFF_MODES:
+                bad.append(f"tff mode '{self.tff_mode}' (one of {', '.join(TFF_MODES)})")
+            elif self.tff_mode != "off" and abs(self.tff) > lim["tff"]:
+                bad.append(f"tff {self.tff} Nm (+-{lim['tff']:g})")
+        if bad:
+            raise ValueError(f"{self.name} ({self.model}): out of range: " + "; ".join(bad))
 
     def parse_steps(self) -> list[tuple[float, float]]:
         out = []
@@ -90,7 +141,12 @@ class MotorPlan:
         return out
 
     def unit(self) -> str:
-        return "rad/s" if self.mode == "vel" else "deg"
+        return {"vel": "rad/s", "tq": "Nm"}.get(self.mode, "deg")
+
+    @property
+    def raw_steps(self) -> bool:
+        """Step values are used as they are (rad/s, Nm), not degrees."""
+        return self.mode in ("vel", "tq")
 
 
 @dataclass
@@ -311,7 +367,8 @@ class MultiTest:
         if len(set(ids)) != len(ids):
             raise ValueError("two plans use the same motor ID")
         for r in self.runs:                       # refuse before anything moves
-            r.ctrl.motion_allowed()
+            r.plan.check_limits()
+            r.ctrl.motion_allowed(CTRL_MODE[r.plan.mode])
             if r.plan.mode == "vel" and max(abs(v) for v, _ in r.steps) > r.plan.vmax:
                 raise ValueError(f"{r.plan.name}: a speed step is above vmax {r.plan.vmax} rad/s")
         self.t0 = 0.0
@@ -338,7 +395,8 @@ class MultiTest:
             for r in self.runs:
                 n = r.plan.name
                 hdr += [f"{n}_state", f"{n}_step", f"{n}_setpoint", f"{n}_pos_deg", f"{n}_vel", f"{n}_torque",
-                        f"{n}_iq", f"{n}_temp", f"{n}_vbus", f"{n}_fault"]
+                        f"{n}_iq", f"{n}_temp", f"{n}_vbus", f"{n}_fault", f"{n}_pos_multiturn_deg",
+                        f"{n}_torque_cmd"]
             self._w.writerow(hdr)
         self.report_path = LOG_DIR / f"multi_{stamp}_report.txt"
         for r in self.runs:
@@ -378,8 +436,17 @@ class MultiTest:
             c.start_pos("pp" if p.mode == "pos-pp" else "csp")
         elif p.mode == "vel":
             c.start_vel()
+        elif p.mode == "tq":
+            c.cfg.tq_max = max(0.01, max(abs(v) for v, _ in r.steps))   # checked vs t_max in check_limits
+            c.cfg.tq_vel_max = p.vmax
+            c.set_tq(kd=p.kd)
+            c.start_tq()
         else:
-            c.set_mit(kp=p.kp, kd=p.kd, tff=0.0, ramp=p.ramp)
+            if p.tff_mode != "off":               # the plan value is the cap for this run (checked vs t_max)
+                c.cfg.mit_tff_max = max(c.cfg.mit_tff_max, abs(p.tff))
+            c.set_mit(kp=p.kp, kd=p.kd, ramp=p.ramp,
+                      tff=p.tff if p.tff_mode == "const" else 0.0,
+                      grav=p.tff if p.tff_mode == "grav" else 0.0, grav_h=math.radians(p.tff_h))
             c.start_mit()
         r.state, r.step, r.cycle = "run", 0, 0
         self._apply(r, time.monotonic())
@@ -392,6 +459,9 @@ class MultiTest:
         if p.mode == "vel":
             r.target = val
             c.set_vel(val)
+        elif p.mode == "tq":
+            r.target = val
+            c.set_tq(val)
         else:
             r.target = r.base + math.radians(val)
             if p.mode == "mit":
@@ -404,13 +474,20 @@ class MultiTest:
         if fb is None:
             return
         val = r.steps[r.step][0]
-        err = (r.target - fb.vel) if r.plan.mode == "vel" else math.degrees(r.target - fb.pos)
+        if r.plan.mode == "vel":
+            err = r.target - fb.vel
+        elif r.plan.mode == "tq":
+            err = r.target - fb.torque
+        else:
+            err = math.degrees(r.target - fb.pos)
         r.stats.step_err.append((val, err))
 
     def _finish_motor(self, r: MotorRun):
         r.state = "done"
         if r.plan.mode == "vel":
             r.ctrl.set_vel(0.0)
+        elif r.plan.mode == "tq" and r.plan.end == "stop":
+            r.ctrl.set_tq(0.0)
         if r.plan.end == "stop":
             if r.plan.mode == "vel":
                 time.sleep(0.3)
@@ -509,11 +586,12 @@ class MultiTest:
         row = [f"{t:.3f}"]
         for r in self.runs:
             fb, ms = r.ctrl.fb, r.ctrl.m.s
-            sp = r.target if r.plan.mode == "vel" else math.degrees(r.target)
+            sp = r.target if r.plan.raw_steps else math.degrees(r.target)
             row += [r.state, r.step, f"{sp:.3f}",
                     f"{math.degrees(fb.pos):.3f}" if fb else "", f"{fb.vel:.3f}" if fb else "",
                     f"{fb.torque:.3f}" if fb else "", f"{ms.iq:.3f}", f"{fb.temp:.1f}" if fb else "",
-                    f"{ms.vbus:.2f}", fb.faults if fb else ""]
+                    f"{ms.vbus:.2f}", fb.faults if fb else "",
+                    f"{math.degrees(fb.pos_cont):.3f}" if fb else "", f"{r.ctrl.torque_setpoint():.4f}"]
         self._w.writerow(row)
 
     # ------------------------------------------------------------- report

@@ -26,7 +26,9 @@ classdef RS05Link < handle
         CAL_ZERO_HERE = 1; CAL_HOME = 2; CAL_SET_CAN_ID = 3; CAL_SAVE = 4;
         NM = 4;    % motors
         CFG = struct('TSCALE',1,'TELEM_DIV',2,'SOFTLIM_EN',3,'POS_MIN',4,'POS_MAX',5, ...
-                     'TEMP_MAX',6,'WD_MS',7,'HOST_ID',10,'SAFE_KP',11,'SAFE_KD',12,'MOTOR_ID0',16);
+                     'TEMP_MAX',6,'WD_MS',7,'HOST_ID',10,'SAFE_KP',11,'SAFE_KD',12,'MOTOR_ID0',16, ...
+                     'MOTOR_MODEL0',20);
+        MOTOR_MODELS = struct('RS05',0,'RS02',1);   % firmware RS_MODEL_*
         MODE_NAMES = {'IDLE','MIT','VEL','POS','CALIB'};
         EVENT_NAMES = {'HOME_DONE','HOME_FAIL','SOFTLIMIT','OVERTEMP','FAULT','OFFLINE', ...
                        'WATCHDOG','ESTOP','CAN_ERROR','HOME_STALL','ZERO_DONE','ZERO_FAIL', ...
@@ -161,6 +163,13 @@ classdef RS05Link < handle
         function setMotorId(obj, motor, canId)
             % Tell the firmware which CAN ID motor 1..4 has (does not change the motor).
             obj.request(obj.CMD_SET_CFG, [uint8(obj.CFG.MOTOR_ID0 + motor - 1), RS05Link.f32(canId)], true);
+        end
+
+        function setMotorModel(obj, motor, model)
+            % Tell the firmware which model motor 1..4 is ('RS05' / 'RS02'): sets its torque /
+            % speed scaling and current limit. Motor must be idle.
+            obj.request(obj.CMD_SET_CFG, [uint8(obj.CFG.MOTOR_MODEL0 + motor - 1), ...
+                RS05Link.f32(obj.MOTOR_MODELS.(model))], true);
         end
 
         function res = scan(obj, busMask)

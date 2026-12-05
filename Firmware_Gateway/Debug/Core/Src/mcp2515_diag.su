@@ -1,0 +1,4 @@
+../Core/Src/mcp2515_diag.c:10:12:rd1	32	static
+../Core/Src/mcp2515_diag.c:21:12:wr1	24	static
+../Core/Src/mcp2515_diag.c:28:16:run_one	200	static
+../Core/Src/mcp2515_diag.c:154:6:mcp2515_diag_run	16	static

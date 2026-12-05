@@ -49,7 +49,8 @@ enum {
 
 /* CMD_SET_CFG keys */
 enum {
-	CFG_TSCALE     = 1,  /* type-1 torque field range +-Nm (RS05 = 5.5, default; RS02 = 17) */
+	CFG_TSCALE     = 1,  /* DEPRECATED, accepted and ignored: torque range now comes from
+	                      * the motor model (CFG_MOTOR_MODEL0) */
 	CFG_TELEM_DIV  = 2,
 	CFG_SOFTLIM_EN = 3,
 	CFG_POS_MIN    = 4,  /* rad */
@@ -60,6 +61,8 @@ enum {
 	CFG_SAFE_KP    = 11,
 	CFG_SAFE_KD    = 12,
 	CFG_MOTOR_ID0  = 16, /* 16..19: CAN ID of motor index 0..3 (host-side table only) */
+	CFG_MOTOR_MODEL0 = 20, /* 20..23: model of motor index 0..3: 0 = RS05, 1 = RS02.
+	                        * Motor must be idle. Default: APP_MOTOR_MODELS (app_config.h) */
 };
 
 /* ---------------- MCU -> host ---------------- */

@@ -1,0 +1,6 @@
+../Core/Src/telemetry.c:13:6:tm_send_ack	24	static
+../Core/Src/telemetry.c:20:6:tm_send_event	24	static
+../Core/Src/telemetry.c:28:6:tm_send_param	24	static
+../Core/Src/telemetry.c:39:6:tm_send_pong	24	static
+../Core/Src/telemetry.c:52:6:tm_send_health	120	static
+../Core/Src/telemetry.c:83:6:tm_tick	152	static

@@ -1,0 +1,17 @@
+../Core/Src/gateway.c:30:17:gw_time_us	24	static
+../Core/Src/gateway.c:43:17:q_count	16	static
+../Core/Src/gateway.c:48:12:q_push	24	static
+../Core/Src/gateway.c:58:13:q_clear	16	static
+../Core/Src/gateway.c:64:13:put_le32	16	static
+../Core/Src/gateway.c:72:17:get_le32	16	static
+../Core/Src/gateway.c:77:6:gw_pack_rx	24	static
+../Core/Src/gateway.c:87:5:gw_unpack_tx	32	static
+../Core/Src/gateway.c:107:13:flush_batch	16	static
+../Core/Src/gateway.c:121:6:gw_on_rx	32	static
+../Core/Src/gateway.c:140:5:gw_set	16	static
+../Core/Src/gateway.c:162:5:gw_cmd_can_tx	48	static
+../Core/Src/gateway.c:193:6:gw_stop_all	48	static
+../Core/Src/gateway.c:214:13:feed_bus	24	static
+../Core/Src/gateway.c:236:13:send_stats	64	static
+../Core/Src/gateway.c:256:6:gw_init	8	static
+../Core/Src/gateway.c:267:6:gw_poll	16	static

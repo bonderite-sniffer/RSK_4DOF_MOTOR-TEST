@@ -4,8 +4,13 @@
 #include <string.h>
 
 volatile RsMotor g_motor[APP_NUM_MOTORS];
-float rs_t_cmd_max = RS_T_MAX;  /* RS05 manual: torque field maps -5.5..+5.5 Nm */
 uint8_t rs_host_id = APP_HOST_ID;
+
+const RsModel RS_MODELS[RS_NUM_MODELS] = {
+	/*                p_max (4 pi)    v_max  t_max  kp_max  kd_max  i_max */
+	[RS_MODEL_RS05] = {12.566370614f, 50.0f,  5.5f, 500.0f, 5.0f, 11.0f},
+	[RS_MODEL_RS02] = {12.566370614f, 44.0f, 17.0f, 500.0f, 5.0f, 23.0f},  /* VERIFY i_max vs RS02 manual */
+};
 
 /* ------------------------------------------------------------ pure helpers */
 static void put_be16(uint8_t *p, uint16_t v)
@@ -56,13 +61,13 @@ void rs_make_frame(CanFrame *f, uint8_t type, uint16_t data2, uint8_t target)
 	f->dlc = 8;
 }
 
-void rs_make_mit(CanFrame *f, uint8_t target, float p, float v, float kp, float kd, float t, float tmax)
+void rs_make_mit(CanFrame *f, uint8_t target, float p, float v, float kp, float kd, float t, const RsModel *lim)
 {
-	rs_make_frame(f, RS_T_MIT, rs_f2u(t, -tmax, tmax), target);
-	put_be16(&f->data[0], rs_f2u(p, -RS_P_MAX, RS_P_MAX));
-	put_be16(&f->data[2], rs_f2u(v, -RS_V_MAX, RS_V_MAX));
-	put_be16(&f->data[4], rs_f2u(kp, 0.0f, RS_KP_MAX));
-	put_be16(&f->data[6], rs_f2u(kd, 0.0f, RS_KD_MAX));
+	rs_make_frame(f, RS_T_MIT, rs_f2u(t, -lim->t_max, lim->t_max), target);
+	put_be16(&f->data[0], rs_f2u(p, -lim->p_max, lim->p_max));
+	put_be16(&f->data[2], rs_f2u(v, -lim->v_max, lim->v_max));
+	put_be16(&f->data[4], rs_f2u(kp, 0.0f, lim->kp_max));
+	put_be16(&f->data[6], rs_f2u(kd, 0.0f, lim->kd_max));
 }
 
 void rs_make_read(CanFrame *f, uint8_t host, uint8_t target, uint16_t index)
@@ -88,13 +93,31 @@ void rs_init(void)
 {
 	const uint8_t bus[APP_NUM_MOTORS] = APP_MOTOR_BUS;
 	const uint8_t ids[APP_NUM_MOTORS] = APP_MOTOR_IDS;
+	const uint8_t models[APP_NUM_MOTORS] = APP_MOTOR_MODELS;
 
 	memset((void *)g_motor, 0, sizeof(g_motor));
 	for (int i = 0; i < APP_NUM_MOTORS; i++) {
 		g_motor[i].bus = bus[i];
 		g_motor[i].can_id = ids[i];
+		g_motor[i].model = models[i] < RS_NUM_MODELS ? models[i] : RS_MODEL_RS05;
 		g_motor[i].pending_param = -1;
 	}
+}
+
+const RsModel *rs_lim(int i)
+{
+	uint8_t model = g_motor[i].model;
+
+	return &RS_MODELS[model < RS_NUM_MODELS ? model : RS_MODEL_RS05];
+}
+
+int rs_set_model(int i, uint8_t model)
+{
+	if (model >= RS_NUM_MODELS) {
+		return -1;
+	}
+	g_motor[i].model = model;
+	return 0;
 }
 
 int rs_find(uint8_t bus, uint8_t can_id)
@@ -172,7 +195,7 @@ int rs_mit(int i, float p, float v, float kp, float kd, float t)
 {
 	CanFrame f;
 
-	rs_make_mit(&f, g_motor[i].can_id, p, v, kp, kd, t, rs_t_cmd_max);
+	rs_make_mit(&f, g_motor[i].can_id, p, v, kp, kd, t, rs_lim(i));
 	return tx(i, &f, 0);
 }
 
@@ -215,19 +238,22 @@ void rs_on_frame(uint8_t bus, const CanFrame *f)
 	volatile RsMotor *m = &g_motor[i];
 
 	switch (type) {
-	case RS_T_FEEDBACK:
+	case RS_T_FEEDBACK: {
+		const RsModel *lim = rs_lim(i);
+
 		if (f->dlc < 8) {
 			return;
 		}
 		m->rs_mode = (uint8_t)((f->id >> 22) & 0x03);
 		m->fault = (uint8_t)((f->id >> 16) & 0x3F);
-		m->pos = rs_u2f(get_be16(&f->data[0]), -RS_P_MAX, RS_P_MAX);
-		m->vel = rs_u2f(get_be16(&f->data[2]), -RS_V_MAX, RS_V_MAX);
-		m->torque = rs_u2f(get_be16(&f->data[4]), -RS_T_MAX, RS_T_MAX);
+		m->pos = rs_u2f(get_be16(&f->data[0]), -lim->p_max, lim->p_max);
+		m->vel = rs_u2f(get_be16(&f->data[2]), -lim->v_max, lim->v_max);
+		m->torque = rs_u2f(get_be16(&f->data[4]), -lim->t_max, lim->t_max);
 		m->temp = (float)get_be16(&f->data[6]) / 10.0f;
 		m->last_fb_ms = HAL_GetTick();
 		m->fb_count++;
 		break;
+	}
 
 	case RS_T_READ: {
 		uint16_t index = (uint16_t)(f->data[0] | (f->data[1] << 8));

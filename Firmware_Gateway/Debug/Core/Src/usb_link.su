@@ -1,0 +1,10 @@
+../Core/Src/usb_link.c:24:17:f_count	16	static
+../Core/Src/usb_link.c:29:17:f_space	24	static
+../Core/Src/usb_link.c:34:12:f_put	32	static,ignoring_inline_asm
+../Core/Src/usb_link.c:47:17:f_get	32	static,ignoring_inline_asm
+../Core/Src/usb_link.c:62:6:usb_link_init	4	static
+../Core/Src/usb_link.c:69:6:usb_link_rx_isr	16	static
+../Core/Src/usb_link.c:74:10:usb_link_read	16	static
+../Core/Src/usb_link.c:79:5:usb_link_send_frame	168	static
+../Core/Src/usb_link.c:91:6:usb_link_poll	16	static
+../Core/Src/usb_link.c:115:10:usb_link_dropped	4	static

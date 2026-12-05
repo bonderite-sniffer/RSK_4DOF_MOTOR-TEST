@@ -1,0 +1,21 @@
+RS05 multi-motor test  2026-11-27 03:08:50
+duration 1.2 s / limit 1 s - end: time limit 1 s reached
+CSV: None
+
+motor        ID     mode  state  cyc    fb n  gap max gaps>50ms  iq pk A  iq rms tq pk Nm T max C VBUS min VBUS max tx err  faults
+----------------------------------------------------------------------------------------------------------------------------------
+J2            2      mit    off    0     236     11ms         0     0.33    0.21     0.06    31.2    47.98    47.98      0  -
+J4            4      mit    off    0     234     11ms         0     0.33    0.20     0.96    31.2    47.98    47.99      0  -
+
+
+VBUS (lowest of all motors): min 47.98 V over the test
+bus: error frames 0, rx errors 0, frames per ID {2: 278, 4: 276}
+
+Read it as: gaps / tx errors / VBUS dips that grow with current point at cables or connectors;
+'undervoltage' faults = supply or wiring drop; one motor alone misbehaving = its own lead.
+
+Events:
+[J2] 03:08:49 MIT on: kp 5 kd 0.3 tff 0.3
+[J2] 03:08:50 stopped (mit)
+[J4] 03:08:49 MIT on: kp 5 kd 0.3 tff 0.0 + +2.00*cos(pos - 0 deg)
+[J4] 03:08:50 stopped (mit)
